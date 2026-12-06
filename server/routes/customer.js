@@ -190,13 +190,21 @@ router.get('/orders', requireCustomer, async (req, res) => {
     const allOrders = await query('SELECT * FROM orders ORDER BY created_at DESC');
     const custNorm = normalizeUgandaPhone(customer.phone);
 
-    const mine = allOrders.filter(
-      (o) =>
-        Number(o.customer_id) === Number(customer.id) ||
-        normalizeUgandaPhone(o.customer_phone) === custNorm
-    );
+    const receipts = await query('SELECT * FROM receipts');
+    const receiptByOrder = new Map(receipts.map((r) => [Number(r.order_id), r]));
 
-    res.json({ orders: mine.map(formatOrder) });
+    const mine = allOrders
+      .filter(
+        (o) =>
+          Number(o.customer_id) === Number(customer.id) ||
+          normalizeUgandaPhone(o.customer_phone) === custNorm
+      )
+      .map((o) => ({
+        ...formatOrder(o),
+        receipt: receiptByOrder.get(Number(o.id)) || null,
+      }));
+
+    res.json({ orders: mine });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -4382,3 +4382,50 @@ a {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==================== PAYMENT RECEIPT & FINANCIAL DASHBOARD ==================== */
+.ups-receipt-card {
+  background: #ffffff;
+  border: 1px solid #e2e6ee;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.ups-receipt-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.ups-rcp-lbl {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+
+.ups-bar-track {
+  width: 100%;
+  height: 12px;
+  background: #eceef3;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.ups-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.spin {
+  animation: upsSpin 1s linear infinite;
+}
+
+@keyframes upsSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

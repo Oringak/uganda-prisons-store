@@ -30,6 +30,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import AdvertStage from '../components/AdvertStage.jsx';
+import FinancialDashboard from './FinancialDashboard.jsx';
 import {
   adminFetch,
   formatDate,
@@ -1792,6 +1793,8 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
         {/* ==================== TAB 6: FINANCIAL MANAGEMENT ==================== */}
         {tab === 'finance' && (
           <div>
+            <FinancialDashboard onToast={onToast} />
+
             <div className="kpi-grid">
               <div className="kpi-card">
                 <div className="kpi-label">Today&apos;s Income</div>
@@ -2070,6 +2073,89 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                     type="number"
                     value={cfgForm.bulk_min_ugx || '1000000'}
                     onChange={(e) => setCfgForm({ ...cfgForm, bulk_min_ugx: e.target.value })}
+                  />
+                </div>
+
+                {/* INTASEND UGANDA PAYMENT GATEWAY & SETTLEMENT */}
+                <div className="form-group full" style={{ borderTop: '2px solid #9e1b4d', paddingTop: 14, marginTop: 8 }}>
+                  <h4 style={{ color: '#9e1b4d', marginBottom: 4 }}>
+                    <ShieldCheck size={16} style={{ display: 'inline', marginRight: 6 }} />
+                    IntaSend Uganda Payment Gateway &amp; Settlement Configuration
+                  </h4>
+                  <p style={{ fontSize: '0.8rem', color: 'var(--ink-muted)', marginBottom: 8 }}>
+                    Connect your <strong>IntaSend</strong> merchant account so customer MTN MoMo &amp; Airtel Money prompts trigger automatically and funds settle directly to your configured Mobile Money account. Secret keys are stored strictly on the backend and never exposed to the mobile app.
+                  </p>
+                  <div className="alert alert-info" style={{ fontSize: '0.78rem', marginBottom: 0 }}>
+                    <strong>Webhook URL (Paste in IntaSend Dashboard → Settings → Webhooks):</strong>{' '}
+                    <code>{settingsData.gatewayStatus?.webhookUrl || 'https://uganda-prisons-store.netlify.app/api/payments/webhook/intasend'}</code>
+                    {' '}• Current Status:{' '}
+                    <strong>{settingsData.gatewayStatus?.mode === 'live' ? 'LIVE PRODUCTION' : 'SANDBOX TEST MODE'}</strong>
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Active Payment Gateway Provider</label>
+                  <select
+                    className="select"
+                    value={cfgForm.payment_gateway_provider || 'intasend'}
+                    onChange={(e) => setCfgForm({ ...cfgForm, payment_gateway_provider: e.target.value })}
+                  >
+                    <option value="intasend">IntaSend Uganda (MTN MoMo + Airtel Money — Recommended)</option>
+                    <option value="mtn_direct">MTN MoMo Open API Direct</option>
+                    <option value="rukapay">RukaPay Uganda</option>
+                    <option value="sandbox">Built-in Sandbox Simulator (Testing Only)</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Payment Gateway Mode</label>
+                  <select
+                    className="select"
+                    value={cfgForm.payment_gateway_mode || 'sandbox'}
+                    onChange={(e) => setCfgForm({ ...cfgForm, payment_gateway_mode: e.target.value })}
+                  >
+                    <option value="sandbox">Sandbox / Test Mode (Test Prompts &amp; Receipts)</option>
+                    <option value="live">LIVE Mode (Real Customer Mobile Money Charges)</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">IntaSend Publishable Key (ISPubKey_...)</label>
+                  <input
+                    className="input"
+                    placeholder="ISPubKey_live_... or ISPubKey_test_..."
+                    value={cfgForm.intasend_public_key || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, intasend_public_key: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">
+                    IntaSend Secret Key {settingsData.settings.intasend_secret_key_masked ? `(Saved: ${settingsData.settings.intasend_secret_key_masked})` : ''}
+                  </label>
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder="Paste ISSecretKey_live_... (kept strictly on backend)"
+                    value={cfgForm.intasend_secret_key === '__UNCHANGED__' ? '' : cfgForm.intasend_secret_key || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, intasend_secret_key: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">
+                    IntaSend Webhook Challenge {settingsData.settings.intasend_webhook_challenge_masked ? `(Saved: ${settingsData.settings.intasend_webhook_challenge_masked})` : ''}
+                  </label>
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder="Matching challenge string from IntaSend Webhook settings"
+                    value={cfgForm.intasend_webhook_challenge === '__UNCHANGED__' ? '' : cfgForm.intasend_webhook_challenge || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, intasend_webhook_challenge: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Settlement Receiving Mobile Money Account (MTN / Airtel)</label>
+                  <input
+                    className="input"
+                    placeholder="e.g. 0772XXXXXX / 0394915409 (configure same payout number in IntaSend)"
+                    value={cfgForm.intasend_settlement_phone || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, intasend_settlement_phone: e.target.value })}
                   />
                 </div>
 

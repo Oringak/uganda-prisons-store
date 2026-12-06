@@ -6,6 +6,7 @@ const { UGANDA_PRISON_UNITS } = require('../data/prisonUnits');
 const { uploadMediaFile, getStorageStatus } = require('../services/storage');
 const { sendOrderCreatedSms, sendProofSubmittedSms } = require('../services/yoolaSms');
 const { optionalCustomer } = require('../middleware/auth');
+const { syncOrderItems } = require('../services/paymentEngine');
 
 const router = express.Router();
 const upload = multer({
@@ -272,6 +273,7 @@ router.post('/orders', optionalCustomer, async (req, res) => {
     );
 
     const createdOrder = formatOrder(await get('SELECT * FROM orders WHERE id = ?', [orderId]));
+    await syncOrderItems(createdOrder).catch(() => {});
 
     // Trigger Yoola SMS notification asynchronously (capture result cleanly)
     const smsResult = await sendOrderCreatedSms(createdOrder).catch((e) => ({
@@ -299,7 +301,9 @@ router.get('/orders/track/:reference', async (req, res) => {
         error: `No order found with Purchase Reference "${ref}". Please check your reference code and try again.`,
       });
     }
-    res.json({ order: formatOrder(order) });
+    const receipt = await get('SELECT * FROM receipts WHERE order_id = ?', [order.id]);
+    const latestPayment = await get('SELECT * FROM payments WHERE order_id = ? ORDER BY id DESC LIMIT 1', [order.id]);
+    res.json({ order: formatOrder(order), receipt: receipt || null, payment: latestPayment || null });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

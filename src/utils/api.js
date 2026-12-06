@@ -93,8 +93,9 @@ export function paymentStatusMeta(status) {
     pending_proof: { label: 'Awaiting Payment Proof', cls: 'badge-gold' },
     pay_on_delivery_pending: { label: 'Cash / Pay on Delivery', cls: 'badge-blue' },
     pending_verification: { label: 'Proof Submitted — Verifying', cls: 'badge-gold' },
-    verified: { label: 'Payment Verified', cls: 'badge-green' },
-    rejected: { label: 'Verification Failed', cls: 'badge-red' },
+    verified: { label: 'Payment Verified (PAID)', cls: 'badge-green' },
+    rejected: { label: 'Payment Failed / Rejected', cls: 'badge-red' },
+    refunded: { label: 'Refunded', cls: 'badge-red' },
   };
   return map[status] || { label: status || 'Pending', cls: 'badge-gray' };
 }

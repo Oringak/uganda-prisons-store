@@ -19,6 +19,13 @@ const {
   sendPaymentVerifiedSms,
   sendOrderStatusSms,
 } = require('../services/yoolaSms');
+const {
+  getGatewayConfig,
+  verifyAndCompletePayment,
+  processRefund,
+  channelFromMethod,
+} = require('../services/paymentEngine');
+const { streamFinancialReportPdf } = require('../services/pdfReceipt');
 
 const router = express.Router();
 const upload = multer({
@@ -385,69 +392,50 @@ router.post('/orders/:id/verify', async (req, res) => {
     if (!order) return res.status(404).json({ error: 'Order not found' });
 
     const { admin_notes = '', payment_tx_ref } = req.body || {};
-    const now = new Date().toISOString();
-    const today = now.slice(0, 10);
-    const txRef = payment_tx_ref ? payment_tx_ref.trim() : order.payment_tx_ref;
+    const txRef = payment_tx_ref ? payment_tx_ref.trim() : order.payment_tx_ref || `ADM-${order.reference_code}`;
 
-    await run(
-      `UPDATE orders
-       SET payment_status = 'verified', order_status = 'verified', payment_tx_ref = ?, verified_by = ?, verified_at = ?, admin_notes = ?, updated_at = ?
-       WHERE id = ?`,
-      [txRef, req.admin.name, now, admin_notes.trim(), now, order.id]
-    );
-
-    // Deduct stock safely
-    let items = [];
-    try {
-      items = JSON.parse(order.items_json || '[]');
-    } catch {
-      items = [];
-    }
-    if (order.payment_status !== 'verified') {
-      for (const item of items) {
-        await run(
-          'UPDATE products SET stock_qty = CASE WHEN stock_qty >= ? THEN stock_qty - ? ELSE 0 END WHERE id = ?',
-          [item.quantity, item.quantity, item.product_id]
-        );
-      }
-
-      // Auto-record in Financial Management Ledger if not already recorded for this order
-      const existingTx = await get('SELECT id FROM transactions WHERE order_id = ?', [order.id]);
-      if (!existingTx) {
-        const primaryCat = items[0]?.category ? `${items[0].category} Sales` : 'Online Store Sales';
-        const desc = `Verified Order ${order.reference_code} (${items.map((i) => `${i.quantity}x ${i.name}`).join(', ')})`;
-        await run(
-          `INSERT INTO transactions (tx_date, tx_type, category, payment_method, amount_ugx, reference_code, customer_or_party, description, order_id, recorded_by, created_at)
-           VALUES (?, 'income', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            today,
-            primaryCat,
-            order.payment_method,
-            order.total_ugx,
-            order.reference_code,
-            order.customer_name,
-            desc.slice(0, 300),
-            order.id,
-            req.admin.name,
-            now,
-          ]
-        );
-      }
+    if (admin_notes.trim()) {
+      await run('UPDATE orders SET admin_notes = ? WHERE id = ?', [admin_notes.trim(), order.id]);
     }
 
-    const updatedOrder = formatOrder(await get('SELECT * FROM orders WHERE id = ?', [order.id]));
-    const sms = await sendPaymentVerifiedSms(updatedOrder).catch((e) => ({
-      ok: false,
-      error: e.message,
-    }));
+    const existingPayment = await get('SELECT * FROM payments WHERE order_id = ? ORDER BY id DESC LIMIT 1', [order.id]);
+    const result = await verifyAndCompletePayment({
+      payment: existingPayment,
+      order,
+      providerRef: txRef,
+      providerStatus: 'ADMIN_VERIFIED',
+      verifiedAmountUgx: order.total_ugx,
+      rawResponse: { verified_by_admin: req.admin.name, admin_notes: admin_notes.trim() },
+      verifiedBy: req.admin.name,
+      gatewayProvider: existingPayment?.gateway_provider || 'manual_admin',
+    });
 
     res.json({
-      order: updatedOrder,
-      sms,
-      message: 'Payment verified, transaction logged to Finance Ledger, and confirmation SMS sent!',
+      order: result.order,
+      receipt: result.receipt,
+      sms: result.sms,
+      duplicate: result.duplicate,
+      message: result.duplicate
+        ? 'Order was already verified and receipt issued.'
+        : `Payment verified! Receipt ${result.receipt?.receipt_number} issued, daily sales updated & SMS sent!`,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/orders/:id/refund', async (req, res) => {
+  try {
+    const { amount_ugx, reason = 'Admin processed customer refund' } = req.body || {};
+    const refund = await processRefund({
+      orderId: Number(req.params.id),
+      amountUgx: amount_ugx,
+      reason: String(reason).trim(),
+      adminName: req.admin.name,
+    });
+    res.json({ refund, message: `Refund ${refund.refund_code} recorded and financial totals updated.` });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -724,6 +712,251 @@ router.delete('/news/:id', async (req, res) => {
   }
 });
 
+// ==================== AUTOMATED SALES & FINANCIAL ANALYTICS ====================
+async function buildFinancialAnalytics({ period = 'daily', date = '', search = '', status = 'all', method = 'all' }) {
+  const now = new Date();
+  const todayStr = now.toISOString().slice(0, 10);
+  const targetDate = date || todayStr;
+
+  let startDate = '';
+  let endDate = todayStr;
+  let periodTitle = `Daily (${targetDate})`;
+
+  if (period === 'daily') {
+    startDate = targetDate;
+    endDate = targetDate;
+    periodTitle = `Daily (${targetDate})`;
+  } else if (period === 'weekly') {
+    const d = new Date(todayStr);
+    d.setDate(d.getDate() - 6);
+    startDate = d.toISOString().slice(0, 10);
+    periodTitle = `Weekly (${startDate} to ${endDate})`;
+  } else if (period === 'monthly') {
+    startDate = `${todayStr.slice(0, 7)}-01`;
+    periodTitle = `Monthly (${todayStr.slice(0, 7)})`;
+  } else if (period === 'annual') {
+    startDate = `${todayStr.slice(0, 4)}-01-01`;
+    periodTitle = `Annual (${todayStr.slice(0, 4)})`;
+  } else {
+    startDate = '2000-01-01';
+    periodTitle = 'All-Time Financial Overview';
+  }
+
+  const [allOrders, allReceipts, allPayments, allRefunds, allWebhooks, dailyRows] = await Promise.all([
+    query('SELECT * FROM orders ORDER BY created_at DESC'),
+    query('SELECT * FROM receipts ORDER BY issued_at DESC'),
+    query('SELECT * FROM payments ORDER BY created_at DESC'),
+    query('SELECT * FROM refunds ORDER BY created_at DESC'),
+    query('SELECT * FROM payment_webhooks ORDER BY id DESC LIMIT 30'),
+    query('SELECT * FROM daily_sales ORDER BY sale_date DESC LIMIT 30'),
+  ]);
+
+  const inRange = (iso) => {
+    const d = String(iso || '').slice(0, 10);
+    return d >= startDate && d <= endDate;
+  };
+
+  const receiptByOrderId = new Map(allReceipts.map((r) => [Number(r.order_id), r]));
+  const paymentByOrderId = new Map();
+  for (const p of allPayments) {
+    if (!paymentByOrderId.has(Number(p.order_id))) {
+      paymentByOrderId.set(Number(p.order_id), p);
+    }
+  }
+
+  // TODAY SNAPSHOT (strictly verified/paid only for revenue!)
+  const todayReceipts = allReceipts.filter((r) => String(r.issued_at || '').slice(0, 10) === todayStr);
+  const todayOrders = allOrders.filter((o) => String(o.created_at || '').slice(0, 10) === todayStr);
+  const todaySales = todayReceipts.reduce((s, r) => s + Number(r.amount_paid_ugx || 0), 0);
+  const todayPending = todayOrders.filter((o) =>
+    ['pending_proof', 'pending_verification', 'pay_on_delivery_pending'].includes(o.payment_status)
+  ).length;
+
+  // PERIOD SNAPSHOT (strictly verified/paid only for revenue!)
+  const periodReceipts = allReceipts.filter((r) => inRange(r.issued_at));
+  const periodOrders = allOrders.filter((o) => inRange(o.created_at));
+  const periodRefunds = allRefunds.filter((rf) => inRange(rf.created_at));
+
+  const revenueCollected = periodReceipts.reduce((s, r) => s + Number(r.amount_paid_ugx || 0), 0);
+  const totalRefunds = periodRefunds.reduce((s, rf) => s + Number(rf.amount_ugx || 0), 0);
+  const pendingPayments = periodOrders.filter((o) =>
+    ['pending_proof', 'pending_verification', 'pay_on_delivery_pending'].includes(o.payment_status)
+  ).length;
+  const failedPayments = periodOrders.filter((o) => o.payment_status === 'rejected').length;
+  const cancelledOrders = periodOrders.filter((o) => o.order_status === 'cancelled').length;
+
+  // Sales by payment method (verified collections ONLY!)
+  const byMethod = { mtn_momo: 0, airtel_money: 0, bank_transfer: 0, cash_on_delivery: 0 };
+  for (const r of periodReceipts) {
+    const ch = r.channel_code || channelFromMethod(r.payment_method);
+    byMethod[ch] = (byMethod[ch] || 0) + Number(r.amount_paid_ugx || 0);
+  }
+
+  // Product sales performance (verified receipts ONLY!)
+  const productPerfMap = new Map();
+  for (const r of periodReceipts) {
+    let items = [];
+    try {
+      items = JSON.parse(r.items_json || '[]');
+    } catch {
+      items = [];
+    }
+    for (const it of items) {
+      const key = it.name || `Product #${it.product_id}`;
+      const cur = productPerfMap.get(key) || {
+        product_name: key,
+        category: it.category || 'UPS Product',
+        units_sold: 0,
+        revenue_ugx: 0,
+      };
+      cur.units_sold += Number(it.quantity || 1);
+      cur.revenue_ugx += Number(it.line_total_ugx || Number(it.price_ugx || 0) * Number(it.quantity || 1));
+      productPerfMap.set(key, cur);
+    }
+  }
+  const productPerformance = Array.from(productPerfMap.values()).sort((a, b) => b.revenue_ugx - a.revenue_ugx);
+
+  // Unified searchable payments & orders feed
+  let ledgerRows = allOrders.map((o) => {
+    const rcp = receiptByOrderId.get(Number(o.id)) || null;
+    const pay = paymentByOrderId.get(Number(o.id)) || null;
+    const ch = pay?.channel_code || channelFromMethod(o.payment_method);
+    let unifiedStatus = 'pending';
+    if (o.payment_status === 'verified') unifiedStatus = 'paid';
+    else if (o.payment_status === 'refunded') unifiedStatus = 'refunded';
+    else if (o.payment_status === 'rejected') unifiedStatus = 'failed';
+    return {
+      order_id: o.id,
+      order_reference: o.reference_code,
+      receipt_number: rcp?.receipt_number || '',
+      customer_name: o.customer_name,
+      customer_phone: o.customer_phone,
+      payment_method: o.payment_method,
+      channel_code: ch,
+      provider: pay?.gateway_provider || 'direct',
+      provider_ref: rcp?.provider_ref || pay?.provider_ref || o.payment_tx_ref || '',
+      amount_ugx: Number(o.total_ugx || 0),
+      status: unifiedStatus,
+      order_status: o.order_status,
+      created_at: o.created_at,
+      paid_at: rcp?.issued_at || o.verified_at || '',
+    };
+  });
+
+  if (period !== 'all') {
+    ledgerRows = ledgerRows.filter((row) => inRange(row.paid_at || row.created_at));
+  }
+  if (status && status !== 'all') {
+    ledgerRows = ledgerRows.filter((row) => row.status === status);
+  }
+  if (method && method !== 'all') {
+    ledgerRows = ledgerRows.filter((row) => row.channel_code === method);
+  }
+  if (search && search.trim()) {
+    const q = search.trim().toLowerCase();
+    ledgerRows = ledgerRows.filter(
+      (row) =>
+        row.order_reference.toLowerCase().includes(q) ||
+        row.receipt_number.toLowerCase().includes(q) ||
+        row.customer_name.toLowerCase().includes(q) ||
+        row.customer_phone.toLowerCase().includes(q) ||
+        row.provider_ref.toLowerCase().includes(q)
+    );
+  }
+
+  return {
+    periodLabel: period,
+    periodTitle,
+    dateRange: { startDate, endDate, todayStr },
+    today: {
+      salesUgx: todaySales,
+      ordersPaid: todayReceipts.length,
+      pendingPayments: todayPending,
+      receiptsGenerated: todayReceipts.length,
+    },
+    summary: {
+      revenueCollected,
+      netCollectedRevenue: revenueCollected - totalRefunds,
+      ordersPaid: periodReceipts.length,
+      receiptsGenerated: periodReceipts.length,
+      pendingPayments,
+      failedPayments,
+      cancelledOrders,
+      totalRefunds,
+      refundCount: periodRefunds.length,
+    },
+    byMethod,
+    productPerformance,
+    paymentLedger: ledgerRows,
+    recentReceipts: periodReceipts,
+    refunds: periodRefunds,
+    dailySalesHistory: dailyRows,
+    recentWebhooks: allWebhooks,
+  };
+}
+
+router.get('/finance/analytics', async (req, res) => {
+  try {
+    const data = await buildFinancialAnalytics(req.query || {});
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/finance/report.pdf', async (req, res) => {
+  try {
+    const report = await buildFinancialAnalytics(req.query || {});
+    const settings = await getSettingsMap();
+    streamFinancialReportPdf(res, report, settings);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/finance/export.csv', async (req, res) => {
+  try {
+    const report = await buildFinancialAnalytics(req.query || {});
+    const headers = [
+      'Date',
+      'Order Reference',
+      'Receipt Number',
+      'Customer Name',
+      'Phone',
+      'Payment Method',
+      'Provider Ref',
+      'Amount (UGX)',
+      'Status',
+    ];
+    const csvRows = [headers.join(',')];
+    for (const r of report.paymentLedger) {
+      csvRows.push(
+        [
+          String(r.paid_at || r.created_at).slice(0, 19).replace('T', ' '),
+          r.order_reference,
+          r.receipt_number || 'UNPAID',
+          r.customer_name,
+          r.customer_phone,
+          r.payment_method,
+          r.provider_ref || '',
+          r.amount_ugx,
+          r.status.toUpperCase(),
+        ]
+          .map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`)
+          .join(',')
+      );
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="UPS-Market-Sales-Report-${report.periodLabel}-${new Date().toISOString().slice(0, 10)}.csv"`
+    );
+    res.send('\uFEFF' + csvRows.join('\n'));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ==================== FINANCIAL MANAGEMENT ====================
 router.get('/transactions', async (req, res) => {
   try {
@@ -827,18 +1060,40 @@ router.get('/settings', async (req, res) => {
     const settings = await getSettingsMap();
     const storageStatus = await getStorageStatus();
     const yoolaConfig = await getYoolaConfig();
+    const gatewayConfig = await getGatewayConfig();
     const smsLogs = await query('SELECT * FROM sms_logs ORDER BY id DESC LIMIT 40');
 
-    // Mask API key partially for UI display while still letting admin replace it
+    // Mask API & Gateway secrets partially for UI display while still letting admin replace them
     const safeSettings = { ...settings };
-    if (safeSettings.yoola_sms_api_key) {
-      safeSettings.yoola_sms_api_key_masked =
-        safeSettings.yoola_sms_api_key.slice(0, 4) + '••••••••' + safeSettings.yoola_sms_api_key.slice(-4);
+    const secretFields = [
+      'yoola_sms_api_key',
+      'intasend_secret_key',
+      'intasend_webhook_challenge',
+      'rukapay_secret_key',
+      'mtn_momo_api_key',
+      'mtn_momo_subscription_key',
+      'bank_webhook_secret',
+    ];
+    for (const field of secretFields) {
+      if (safeSettings[field]) {
+        safeSettings[`${field}_masked`] =
+          safeSettings[field].slice(0, 4) + '••••••••' + safeSettings[field].slice(-4);
+        safeSettings[field] = '__UNCHANGED__';
+      }
     }
 
     res.json({
       settings: safeSettings,
       storageStatus,
+      gatewayStatus: {
+        provider: gatewayConfig.provider,
+        mode: gatewayConfig.mode,
+        requestedMode: gatewayConfig.requestedMode,
+        liveReady: gatewayConfig.liveReady,
+        intasendConfigured: Boolean(gatewayConfig.intasend.secretKey),
+        settlementPhone: gatewayConfig.intasend.settlementPhone,
+        webhookUrl: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/intasend',
+      },
       yoolaStatus: {
         configured: yoolaConfig.configured,
         sender: yoolaConfig.sender,
@@ -877,12 +1132,34 @@ router.put('/settings', async (req, res) => {
       'aws_region',
       'aws_s3_bucket',
       'aws_s3_public_url',
+      'payment_gateway_provider',
+      'payment_gateway_mode',
+      'intasend_public_key',
+      'intasend_secret_key',
+      'intasend_webhook_challenge',
+      'intasend_settlement_phone',
+      'rukapay_api_key',
+      'rukapay_secret_key',
+      'mtn_momo_subscription_key',
+      'mtn_momo_api_user',
+      'mtn_momo_api_key',
+      'mtn_momo_target_env',
+      'bank_webhook_secret',
     ];
+
+    const protectedSecrets = new Set([
+      'yoola_sms_api_key',
+      'intasend_secret_key',
+      'intasend_webhook_challenge',
+      'rukapay_secret_key',
+      'mtn_momo_api_key',
+      'mtn_momo_subscription_key',
+      'bank_webhook_secret',
+    ]);
 
     for (const key of allowedKeys) {
       if (req.body[key] !== undefined) {
-        // Don't overwrite API key with empty string unless explicitly cleared via separate flag
-        if (key === 'yoola_sms_api_key' && req.body[key] === '__UNCHANGED__') continue;
+        if (protectedSecrets.has(key) && (req.body[key] === '__UNCHANGED__' || req.body[key] === '')) continue;
         await upsertSetting(key, req.body[key]);
       }
     }

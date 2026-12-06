@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  Download,
+  FileText,
   LogOut,
   MapPin,
   Package,
   RefreshCw,
+  Share2,
   Upload,
   User,
   X,
@@ -207,7 +210,53 @@ export default function CustomerAccountModal({
                             <strong style={{ color: 'var(--ups-maroon)' }}>{formatUgx(o.total_ugx)}</strong>
                           </div>
 
-                          {o.payment_status !== 'verified' && o.payment_method !== 'Cash / Pay on Delivery' && (
+                          {o.receipt && (
+                            <div
+                              style={{
+                                marginTop: 10,
+                                padding: '10px 12px',
+                                background: '#ecfdf5',
+                                border: '1px solid #86efac',
+                                borderRadius: 8,
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                flexWrap: 'wrap',
+                                gap: 8,
+                              }}
+                            >
+                              <div style={{ fontSize: '0.8rem', color: '#166534' }}>
+                                <FileText size={14} style={{ display: 'inline', marginRight: 5 }} />
+                                <strong>Official Paid Receipt: {o.receipt.receipt_number}</strong>
+                              </div>
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                <a
+                                  href={`/api/payments/receipt/${encodeURIComponent(o.receipt.receipt_number)}/pdf`}
+                                  download={`${o.receipt.receipt_number}.pdf`}
+                                  className="btn btn-primary btn-sm"
+                                >
+                                  <Download size={13} /> Download PDF Receipt
+                                </a>
+                                <button
+                                  type="button"
+                                  className="btn btn-outline btn-sm"
+                                  onClick={() => {
+                                    const url = `${window.location.origin}/api/payments/receipt/${encodeURIComponent(o.receipt.receipt_number)}/pdf`;
+                                    if (navigator.share) {
+                                      navigator.share({ title: `UPS Market Receipt ${o.receipt.receipt_number}`, url }).catch(() => {});
+                                    } else {
+                                      navigator.clipboard?.writeText(url);
+                                      onToast(`Copied Receipt PDF link: ${o.receipt.receipt_number}`);
+                                    }
+                                  }}
+                                >
+                                  <Share2 size={13} /> Share
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {o.payment_status !== 'verified' && o.payment_status !== 'refunded' && o.payment_method !== 'Cash / Pay on Delivery' && (
                             <div style={{ marginTop: 10 }}>
                               {activeProofRef === o.reference_code ? (
                                 <form onSubmit={(e) => handleInlineProof(e, o)} className="form-grid" style={{ background: '#f8f9fa', padding: 10, borderRadius: 8 }}>

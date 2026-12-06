@@ -8,6 +8,7 @@ const { initDb } = require('./db');
 const publicRoutes = require('./routes/public');
 const adminRoutes = require('./routes/admin');
 const customerRoutes = require('./routes/customer');
+const paymentRoutes = require('./routes/payments');
 const { UPLOADS_ROOT } = require('./services/storage');
 
 const app = express();
@@ -30,6 +31,7 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // API routes
 app.use('/api', publicRoutes);
+app.use('/api/payments', paymentRoutes);
 app.use('/api/customer', customerRoutes);
 app.use('/api/admin', adminRoutes);
 

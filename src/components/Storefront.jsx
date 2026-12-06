@@ -401,7 +401,7 @@ export default function Storefront({ onToast }) {
     setTrackLoading(true);
     try {
       const data = await apiFetch(`/api/orders/track/${encodeURIComponent(trackCode.trim())}`);
-      setTrackedOrder(data.order);
+      setTrackedOrder({ ...data.order, receipt: data.receipt || null });
       setProofTxRef(data.order.payment_tx_ref || '');
     } catch (err) {
       setTrackedOrder(null);
@@ -1218,7 +1218,36 @@ export default function Storefront({ onToast }) {
                   </div>
                 )}
 
+                {trackedOrder.receipt && (
+                  <div
+                    className="alert alert-success"
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 10,
+                      marginBottom: 12,
+                    }}
+                  >
+                    <div>
+                      <strong>PAID — Official Receipt: {trackedOrder.receipt.receipt_number}</strong>
+                      <div style={{ fontSize: '0.78rem' }}>
+                        Verified Ref: <code>{trackedOrder.receipt.provider_ref}</code>
+                      </div>
+                    </div>
+                    <a
+                      href={`/api/payments/receipt/${encodeURIComponent(trackedOrder.receipt.receipt_number)}/pdf`}
+                      download={`${trackedOrder.receipt.receipt_number}.pdf`}
+                      className="btn btn-primary btn-sm"
+                    >
+                      Download PDF Receipt
+                    </a>
+                  </div>
+                )}
+
                 {trackedOrder.payment_status !== 'verified' &&
+                  trackedOrder.payment_status !== 'refunded' &&
                   trackedOrder.payment_method !== 'Cash / Pay on Delivery' && (
                     <form onSubmit={handleTrackedProofUpload} style={{ borderTop: '1px solid var(--border)', paddingTop: 12, marginTop: 10 }}>
                       <h4 style={{ color: 'var(--ups-black)', marginBottom: 8 }}>Upload / Update Proof of Payment</h4>
