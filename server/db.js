@@ -2,7 +2,27 @@ const path = require('path');
 const fs = require('fs');
 const bcrypt = require('bcryptjs');
 
-const isPostgres = Boolean(process.env.DATABASE_URL);
+const mysqlUrl =
+  process.env.MYSQL_URL ||
+  (process.env.DATABASE_URL && /^mysql2?:\/\//i.test(process.env.DATABASE_URL)
+    ? process.env.DATABASE_URL
+    : '');
+
+const isMysql = Boolean(mysqlUrl || process.env.MYSQL_HOST);
+const isPostgres = !isMysql && Boolean(process.env.DATABASE_URL);
+const dbEngine = isMysql ? 'mysql' : isPostgres ? 'postgres' : 'sqlite';
+
+function getDbLabel() {
+  if (isMysql) {
+    const hostStr = mysqlUrl || process.env.MYSQL_HOST || '';
+    const local = hostStr.includes('localhost') || hostStr.includes('127.0.0.1');
+    return local ? 'MySQL (Local)' : 'MySQL (Cloud)';
+  }
+  if (isPostgres) return 'PostgreSQL (Cloud)';
+  return 'SQLite (Local)';
+}
+
+let mysqlPool = null;
 let pgPool = null;
 let sqliteDb = null;
 
@@ -11,8 +31,63 @@ function convertPlaceholdersToPg(sql) {
   return sql.replace(/\?/g, () => `$${++idx}`);
 }
 
+function buildMysqlConfig() {
+  if (mysqlUrl) {
+    const u = new URL(mysqlUrl.replace(/^mysql2:\/\//i, 'mysql://'));
+    const host = u.hostname;
+    const isLocal = host === 'localhost' || host === '127.0.0.1';
+    const sslDisabled =
+      String(process.env.MYSQL_SSL || '').toLowerCase() === 'false' ||
+      /ssl-mode=disabled/i.test(mysqlUrl);
+    return {
+      host,
+      port: Number(u.port || 3306),
+      user: decodeURIComponent(u.username || ''),
+      password: decodeURIComponent(u.password || ''),
+      database: u.pathname.replace(/^\//, ''),
+      waitForConnections: true,
+      connectionLimit: 10,
+      charset: 'utf8mb4',
+      ...(isLocal || sslDisabled ? {} : { ssl: { rejectUnauthorized: false } }),
+    };
+  }
+  const host = process.env.MYSQL_HOST;
+  const isLocal = host === 'localhost' || host === '127.0.0.1';
+  const sslDisabled = String(process.env.MYSQL_SSL || '').toLowerCase() === 'false';
+  return {
+    host,
+    port: Number(process.env.MYSQL_PORT || 3306),
+    user: process.env.MYSQL_USER || 'root',
+    password: process.env.MYSQL_PASSWORD || '',
+    database: process.env.MYSQL_DATABASE || 'ups_store',
+    waitForConnections: true,
+    connectionLimit: 10,
+    charset: 'utf8mb4',
+    ...(isLocal || sslDisabled ? {} : { ssl: { rejectUnauthorized: false } }),
+  };
+}
+
 async function initConnection() {
-  if (isPostgres) {
+  if (isMysql) {
+    const mysql = require('mysql2/promise');
+    const cfg = buildMysqlConfig();
+    // Ensure database exists when connecting to a server where CREATE DATABASE is permitted
+    if (cfg.database && !mysqlUrl) {
+      try {
+        const { database, ...serverOnly } = cfg;
+        const tmp = await mysql.createConnection(serverOnly);
+        await tmp.query(
+          `CREATE DATABASE IF NOT EXISTS \`${database.replace(/`/g, '')}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+        );
+        await tmp.end();
+      } catch {
+        // Managed MySQL providers pre-create the database; ignore if CREATE DATABASE is restricted
+      }
+    }
+    mysqlPool = mysql.createPool(cfg);
+    await mysqlPool.query('SELECT 1');
+    console.log(`[DB] Connected to MySQL (${cfg.host}:${cfg.port}/${cfg.database})`);
+  } else if (isPostgres) {
     const { Pool } = require('pg');
     pgPool = new Pool({
       connectionString: process.env.DATABASE_URL,
@@ -35,6 +110,10 @@ async function initConnection() {
 }
 
 async function query(sql, params = []) {
+  if (isMysql) {
+    const [rows] = await mysqlPool.query(sql, params);
+    return Array.isArray(rows) ? rows : [];
+  }
   if (isPostgres) {
     const pgSql = convertPlaceholdersToPg(sql);
     const res = await pgPool.query(pgSql, params);
@@ -55,6 +134,13 @@ async function get(sql, params = []) {
 }
 
 async function run(sql, params = []) {
+  if (isMysql) {
+    const [result] = await mysqlPool.query(sql, params);
+    return {
+      changes: Number(result?.affectedRows || 0),
+      lastInsertRowid: Number(result?.insertId || 0),
+    };
+  }
   if (isPostgres) {
     const pgSql = convertPlaceholdersToPg(sql);
     const res = await pgPool.query(pgSql, params);
@@ -72,6 +158,10 @@ async function run(sql, params = []) {
 }
 
 async function insertAndGetId(sql, params = []) {
+  if (isMysql) {
+    const [result] = await mysqlPool.query(sql, params);
+    return Number(result.insertId);
+  }
   if (isPostgres) {
     const pgSql = convertPlaceholdersToPg(sql) + ' RETURNING id';
     const res = await pgPool.query(pgSql, params);
@@ -82,133 +172,143 @@ async function insertAndGetId(sql, params = []) {
   return Number(info.lastInsertRowid);
 }
 
+const keyCol = isMysql ? '`key`' : 'key';
+
 async function createTables() {
-  const idType = isPostgres ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
-  const moneyType = isPostgres ? 'BIGINT' : 'INTEGER';
+  const idType = isMysql
+    ? 'INT AUTO_INCREMENT PRIMARY KEY'
+    : isPostgres
+    ? 'SERIAL PRIMARY KEY'
+    : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const moneyType = isMysql || isPostgres ? 'BIGINT' : 'INTEGER';
   const boolTrue = isPostgres ? 'TRUE' : '1';
   const boolFalse = isPostgres ? 'FALSE' : '0';
-  const boolType = isPostgres ? 'BOOLEAN' : 'INTEGER';
+  const boolType = isMysql ? 'TINYINT(1)' : isPostgres ? 'BOOLEAN' : 'INTEGER';
+  const tableSuffix = isMysql ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : '';
+  const vc = (n) => (isMysql ? `VARCHAR(${n})` : 'TEXT');
+  const txtNoDef = 'TEXT';
 
   const statements = [
     `CREATE TABLE IF NOT EXISTS admins (
       id ${idType},
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'sales_admin',
-      created_at TEXT NOT NULL
-    )`,
+      name ${vc(180)} NOT NULL,
+      email ${vc(191)} NOT NULL UNIQUE,
+      password_hash ${vc(255)} NOT NULL,
+      role ${vc(60)} NOT NULL DEFAULT 'sales_admin',
+      created_at ${vc(64)} NOT NULL
+    )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS products (
       id ${idType},
-      sku TEXT NOT NULL UNIQUE,
-      name TEXT NOT NULL,
-      category TEXT NOT NULL,
-      description TEXT NOT NULL,
-      specifications TEXT DEFAULT '',
+      sku ${vc(100)} NOT NULL UNIQUE,
+      name ${vc(255)} NOT NULL,
+      category ${vc(120)} NOT NULL,
+      description ${txtNoDef} NOT NULL,
+      specifications ${txtNoDef},
       price_ugx ${moneyType} NOT NULL,
-      unit_label TEXT NOT NULL DEFAULT 'Unit',
+      unit_label ${vc(80)} NOT NULL DEFAULT 'Unit',
       stock_qty INTEGER NOT NULL DEFAULT 10,
       bulk_min_qty INTEGER NOT NULL DEFAULT 5,
-      image_url TEXT NOT NULL,
+      image_url ${vc(500)} NOT NULL,
       featured ${boolType} NOT NULL DEFAULT ${boolFalse},
       active ${boolType} NOT NULL DEFAULT ${boolTrue},
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`,
+      created_at ${vc(64)} NOT NULL,
+      updated_at ${vc(64)} NOT NULL
+    )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS orders (
       id ${idType},
-      reference_code TEXT NOT NULL UNIQUE,
-      customer_name TEXT NOT NULL,
-      customer_phone TEXT NOT NULL,
-      customer_email TEXT DEFAULT '',
-      district TEXT NOT NULL,
-      delivery_type TEXT NOT NULL,
-      delivery_address TEXT DEFAULT '',
-      prison_unit TEXT DEFAULT '',
-      payment_method TEXT NOT NULL,
-      payment_status TEXT NOT NULL DEFAULT 'pending_proof',
-      order_status TEXT NOT NULL DEFAULT 'pending_verification',
+      reference_code ${vc(100)} NOT NULL UNIQUE,
+      customer_id INTEGER DEFAULT NULL,
+      customer_name ${vc(200)} NOT NULL,
+      customer_phone ${vc(60)} NOT NULL,
+      customer_email ${vc(191)} DEFAULT '',
+      district ${vc(120)} NOT NULL,
+      delivery_type ${vc(60)} NOT NULL,
+      delivery_address ${vc(400)} DEFAULT '',
+      prison_unit ${vc(255)} DEFAULT '',
+      payment_method ${vc(120)} NOT NULL,
+      payment_status ${vc(60)} NOT NULL DEFAULT 'pending_proof',
+      order_status ${vc(60)} NOT NULL DEFAULT 'pending_verification',
       subtotal_ugx ${moneyType} NOT NULL,
       delivery_fee_ugx ${moneyType} NOT NULL DEFAULT 0,
       total_ugx ${moneyType} NOT NULL,
-      items_json TEXT NOT NULL,
-      payment_tx_ref TEXT DEFAULT '',
-      payment_proof_url TEXT DEFAULT '',
-      proof_notes TEXT DEFAULT '',
-      verified_by TEXT DEFAULT '',
-      verified_at TEXT DEFAULT '',
-      admin_notes TEXT DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`,
+      items_json LONGTEXT NOT NULL,
+      payment_tx_ref ${vc(200)} DEFAULT '',
+      payment_proof_url ${vc(500)} DEFAULT '',
+      proof_notes ${txtNoDef},
+      verified_by ${vc(180)} DEFAULT '',
+      verified_at ${vc(64)} DEFAULT '',
+      admin_notes ${txtNoDef},
+      created_at ${vc(64)} NOT NULL,
+      updated_at ${vc(64)} NOT NULL
+    )${tableSuffix}`.replace('LONGTEXT', isMysql ? 'LONGTEXT' : 'TEXT'),
     `CREATE TABLE IF NOT EXISTS adverts (
       id ${idType},
-      title TEXT NOT NULL,
-      subtitle TEXT DEFAULT '',
-      badge_text TEXT DEFAULT 'OFFICIAL PROMO',
-      price_callout TEXT DEFAULT '',
-      cta_text TEXT DEFAULT 'Shop Now',
-      media_type TEXT NOT NULL DEFAULT 'image',
-      media_url TEXT NOT NULL,
-      animation_style TEXT NOT NULL DEFAULT 'ken-burns',
+      title ${vc(255)} NOT NULL,
+      subtitle ${txtNoDef},
+      badge_text ${vc(120)} DEFAULT 'OFFICIAL PROMO',
+      price_callout ${vc(120)} DEFAULT '',
+      cta_text ${vc(100)} DEFAULT 'Shop Now',
+      media_type ${vc(40)} NOT NULL DEFAULT 'image',
+      media_url ${vc(500)} NOT NULL,
+      animation_style ${vc(60)} NOT NULL DEFAULT 'ken-burns',
       duration_sec INTEGER NOT NULL DEFAULT 6,
       active ${boolType} NOT NULL DEFAULT ${boolTrue},
       sort_order INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
-    )`,
+      created_at ${vc(64)} NOT NULL
+    )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS news (
       id ${idType},
-      title TEXT NOT NULL,
-      category TEXT NOT NULL DEFAULT 'Institutional News',
-      summary TEXT NOT NULL,
-      content TEXT NOT NULL,
-      image_url TEXT DEFAULT '',
-      author TEXT NOT NULL DEFAULT 'UPS Public Relations & Production Desk',
+      title ${vc(255)} NOT NULL,
+      category ${vc(120)} NOT NULL DEFAULT 'Institutional News',
+      summary ${txtNoDef} NOT NULL,
+      content ${txtNoDef} NOT NULL,
+      image_url ${vc(500)} DEFAULT '',
+      author ${vc(200)} NOT NULL DEFAULT 'UPS Public Relations & Production Desk',
       published ${boolType} NOT NULL DEFAULT ${boolTrue},
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`,
+      created_at ${vc(64)} NOT NULL,
+      updated_at ${vc(64)} NOT NULL
+    )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS transactions (
       id ${idType},
-      tx_date TEXT NOT NULL,
-      tx_type TEXT NOT NULL,
-      category TEXT NOT NULL,
-      payment_method TEXT NOT NULL,
+      tx_date ${vc(32)} NOT NULL,
+      tx_type ${vc(40)} NOT NULL,
+      category ${vc(120)} NOT NULL,
+      payment_method ${vc(120)} NOT NULL,
       amount_ugx ${moneyType} NOT NULL,
-      reference_code TEXT DEFAULT '',
-      customer_or_party TEXT DEFAULT '',
-      description TEXT NOT NULL,
+      reference_code ${vc(120)} DEFAULT '',
+      customer_or_party ${vc(200)} DEFAULT '',
+      description ${txtNoDef} NOT NULL,
       order_id INTEGER DEFAULT NULL,
-      recorded_by TEXT NOT NULL DEFAULT 'System',
-      created_at TEXT NOT NULL
-    )`,
+      recorded_by ${vc(180)} NOT NULL DEFAULT 'System',
+      created_at ${vc(64)} NOT NULL
+    )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`,
+      ${keyCol} ${vc(120)} PRIMARY KEY,
+      value ${txtNoDef} NOT NULL,
+      updated_at ${vc(64)} NOT NULL
+    )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS sms_logs (
       id ${idType},
-      phone TEXT NOT NULL,
-      message TEXT NOT NULL,
-      event_type TEXT NOT NULL,
-      reference_code TEXT DEFAULT '',
-      provider_status TEXT NOT NULL,
-      provider_response TEXT DEFAULT '',
-      created_at TEXT NOT NULL
-    )`,
+      phone ${vc(60)} NOT NULL,
+      message ${txtNoDef} NOT NULL,
+      event_type ${vc(80)} NOT NULL,
+      reference_code ${vc(120)} DEFAULT '',
+      provider_status ${vc(80)} NOT NULL,
+      provider_response ${txtNoDef},
+      created_at ${vc(64)} NOT NULL
+    )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS customers (
       id ${idType},
-      full_name TEXT NOT NULL,
-      phone TEXT NOT NULL UNIQUE,
-      email TEXT DEFAULT '',
-      password_hash TEXT NOT NULL,
-      default_district TEXT DEFAULT 'Kampala',
-      default_address TEXT DEFAULT '',
-      default_prison_unit TEXT DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`,
+      full_name ${vc(200)} NOT NULL,
+      phone ${vc(40)} NOT NULL UNIQUE,
+      email ${vc(191)} DEFAULT '',
+      password_hash ${vc(255)} NOT NULL,
+      default_district ${vc(120)} DEFAULT 'Kampala',
+      default_address ${vc(400)} DEFAULT '',
+      default_prison_unit ${vc(255)} DEFAULT '',
+      created_at ${vc(64)} NOT NULL,
+      updated_at ${vc(64)} NOT NULL
+    )${tableSuffix}`,
   ];
 
   for (const stmt of statements) {
@@ -225,16 +325,16 @@ async function createTables() {
 
 async function upsertSetting(key, value) {
   const now = new Date().toISOString();
-  const existing = await get('SELECT key FROM settings WHERE key = ?', [key]);
+  const existing = await get(`SELECT ${keyCol} FROM settings WHERE ${keyCol} = ?`, [key]);
   if (existing) {
-    await run('UPDATE settings SET value = ?, updated_at = ? WHERE key = ?', [String(value), now, key]);
+    await run(`UPDATE settings SET value = ?, updated_at = ? WHERE ${keyCol} = ?`, [String(value), now, key]);
   } else {
-    await run('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)', [key, String(value), now]);
+    await run(`INSERT INTO settings (${keyCol}, value, updated_at) VALUES (?, ?, ?)`, [key, String(value), now]);
   }
 }
 
 async function getSettingsMap() {
-  const rows = await query('SELECT key, value FROM settings');
+  const rows = await query(`SELECT ${keyCol}, value FROM settings`);
   const map = {};
   for (const r of rows) {
     map[r.key] = r.value;
@@ -286,9 +386,9 @@ async function seedInitialData() {
   };
 
   for (const [k, v] of Object.entries(defaultSettings)) {
-    const existing = await get('SELECT key FROM settings WHERE key = ?', [k]);
+    const existing = await get(`SELECT ${keyCol} FROM settings WHERE ${keyCol} = ?`, [k]);
     if (!existing) {
-      await run('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)', [k, v, now]);
+      await run(`INSERT INTO settings (${keyCol}, value, updated_at) VALUES (?, ?, ?)`, [k, v, now]);
     }
   }
 
@@ -720,7 +820,10 @@ async function initDb() {
 }
 
 module.exports = {
+  isMysql,
   isPostgres,
+  dbEngine,
+  getDbLabel,
   initDb,
   query,
   get,

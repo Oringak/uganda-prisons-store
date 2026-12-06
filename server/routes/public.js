@@ -1,7 +1,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const multer = require('multer');
-const { query, get, run, insertAndGetId, getSettingsMap, isPostgres } = require('../db');
+const { query, get, run, insertAndGetId, getSettingsMap, isPostgres, getDbLabel } = require('../db');
 const { UGANDA_PRISON_UNITS } = require('../data/prisonUnits');
 const { uploadMediaFile, getStorageStatus } = require('../services/storage');
 const { sendOrderCreatedSms, sendProofSubmittedSms } = require('../services/yoolaSms');
@@ -40,7 +40,7 @@ router.get('/health', async (req, res) => {
     res.json({
       ok: true,
       service: 'Uganda Prisons Service Products Store',
-      database: isPostgres ? 'PostgreSQL' : 'SQLite',
+      database: getDbLabel(),
       storage: storage.provider,
       timestamp: new Date().toISOString(),
     });

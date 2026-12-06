@@ -9,6 +9,7 @@ const {
   upsertSetting,
   getSettingsMap,
   isPostgres,
+  getDbLabel,
 } = require('../db');
 const { signAdminToken, requireAdmin } = require('../middleware/auth');
 const { uploadMediaFile, getStorageStatus } = require('../services/storage');
@@ -162,7 +163,7 @@ router.get('/dashboard', async (req, res) => {
       },
       recentOrders: orders.slice(0, 8).map(formatOrder),
       integrations: {
-        database: isPostgres ? 'PostgreSQL (Cloud)' : 'SQLite (Local)',
+        database: getDbLabel(),
         storage: storageStatus,
         yoolaSms: {
           configured: yoolaConfig.configured,
