@@ -1,6 +1,5 @@
-const path = require('path');
-const fs = require('fs');
 const bcrypt = require('bcryptjs');
+const mysql = require('mysql2/promise');
 
 const mysqlUrl =
   process.env.MYSQL_URL ||
@@ -8,28 +7,17 @@ const mysqlUrl =
     ? process.env.DATABASE_URL
     : '');
 
-const isMysql = Boolean(mysqlUrl || process.env.MYSQL_HOST);
-const isPostgres = !isMysql && Boolean(process.env.DATABASE_URL);
-const dbEngine = isMysql ? 'mysql' : isPostgres ? 'postgres' : 'sqlite';
+const dbEngine = 'mysql';
+const isMysql = true;
+const isPostgres = false;
 
 function getDbLabel() {
-  if (isMysql) {
-    const hostStr = mysqlUrl || process.env.MYSQL_HOST || '';
-    const local = hostStr.includes('localhost') || hostStr.includes('127.0.0.1');
-    return local ? 'MySQL (Local)' : 'MySQL (Cloud)';
-  }
-  if (isPostgres) return 'PostgreSQL (Cloud)';
-  return 'SQLite (Local)';
+  const hostStr = mysqlUrl || process.env.MYSQL_HOST || 'localhost';
+  const local = hostStr.includes('localhost') || hostStr.includes('127.0.0.1');
+  return local ? 'MySQL (Local)' : 'MySQL (AWS RDS Cloud)';
 }
 
 let mysqlPool = null;
-let pgPool = null;
-let sqliteDb = null;
-
-function convertPlaceholdersToPg(sql) {
-  let idx = 0;
-  return sql.replace(/\?/g, () => `$${++idx}`);
-}
 
 function buildMysqlConfig() {
   if (mysqlUrl) {
@@ -51,7 +39,7 @@ function buildMysqlConfig() {
       ...(isLocal || sslDisabled ? {} : { ssl: { rejectUnauthorized: false } }),
     };
   }
-  const host = process.env.MYSQL_HOST;
+  const host = process.env.MYSQL_HOST || '127.0.0.1';
   const isLocal = host === 'localhost' || host === '127.0.0.1';
   const sslDisabled = String(process.env.MYSQL_SSL || '').toLowerCase() === 'false';
   return {
@@ -68,64 +56,27 @@ function buildMysqlConfig() {
 }
 
 async function initConnection() {
-  if (isMysql) {
-    const mysql = require('mysql2/promise');
-    const cfg = buildMysqlConfig();
-    // Ensure database exists when connecting to a server where CREATE DATABASE is permitted
-    if (cfg.database && !mysqlUrl) {
-      try {
-        const { database, ...serverOnly } = cfg;
-        const tmp = await mysql.createConnection(serverOnly);
-        await tmp.query(
-          `CREATE DATABASE IF NOT EXISTS \`${database.replace(/`/g, '')}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
-        );
-        await tmp.end();
-      } catch {
-        // Managed MySQL providers pre-create the database; ignore if CREATE DATABASE is restricted
-      }
+  const cfg = buildMysqlConfig();
+  if (cfg.database && !mysqlUrl) {
+    try {
+      const { database, ...serverOnly } = cfg;
+      const tmp = await mysql.createConnection(serverOnly);
+      await tmp.query(
+        `CREATE DATABASE IF NOT EXISTS \`${database.replace(/`/g, '')}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+      );
+      await tmp.end();
+    } catch {
+      // Managed cloud MySQL (AWS RDS) already has the database created
     }
-    mysqlPool = mysql.createPool(cfg);
-    await mysqlPool.query('SELECT 1');
-    console.log(`[DB] Connected to MySQL (${cfg.host}:${cfg.port}/${cfg.database})`);
-  } else if (isPostgres) {
-    const { Pool } = require('pg');
-    pgPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      ssl: process.env.DATABASE_URL.includes('localhost')
-        ? false
-        : { rejectUnauthorized: false },
-    });
-    await pgPool.query('SELECT 1');
-    console.log('[DB] Connected to PostgreSQL');
-  } else {
-    const { DatabaseSync } = require('node:sqlite');
-    const dataDir = path.join(__dirname, '..', 'data');
-    fs.mkdirSync(dataDir, { recursive: true });
-    const dbPath = path.join(dataDir, 'ups_store.sqlite');
-    sqliteDb = new DatabaseSync(dbPath);
-    sqliteDb.exec('PRAGMA journal_mode = WAL;');
-    sqliteDb.exec('PRAGMA foreign_keys = ON;');
-    console.log('[DB] Connected to local SQLite:', dbPath);
   }
+  mysqlPool = mysql.createPool(cfg);
+  await mysqlPool.query('SELECT 1');
+  console.log(`[DB] Connected to MySQL (${cfg.host}:${cfg.port}/${cfg.database})`);
 }
 
 async function query(sql, params = []) {
-  if (isMysql) {
-    const [rows] = await mysqlPool.query(sql, params);
-    return Array.isArray(rows) ? rows : [];
-  }
-  if (isPostgres) {
-    const pgSql = convertPlaceholdersToPg(sql);
-    const res = await pgPool.query(pgSql, params);
-    return res.rows;
-  }
-  const stmt = sqliteDb.prepare(sql);
-  const trimmed = sql.trim().toUpperCase();
-  if (trimmed.startsWith('SELECT') || trimmed.includes('RETURNING')) {
-    return stmt.all(...params);
-  }
-  stmt.run(...params);
-  return [];
+  const [rows] = await mysqlPool.query(sql, params);
+  return Array.isArray(rows) ? rows : [];
 }
 
 async function get(sql, params = []) {
@@ -134,192 +85,148 @@ async function get(sql, params = []) {
 }
 
 async function run(sql, params = []) {
-  if (isMysql) {
-    const [result] = await mysqlPool.query(sql, params);
-    return {
-      changes: Number(result?.affectedRows || 0),
-      lastInsertRowid: Number(result?.insertId || 0),
-    };
-  }
-  if (isPostgres) {
-    const pgSql = convertPlaceholdersToPg(sql);
-    const res = await pgPool.query(pgSql, params);
-    return {
-      changes: res.rowCount,
-      lastInsertRowid: res.rows?.[0]?.id ?? null,
-    };
-  }
-  const stmt = sqliteDb.prepare(sql);
-  const info = stmt.run(...params);
+  const [result] = await mysqlPool.query(sql, params);
   return {
-    changes: info.changes,
-    lastInsertRowid: Number(info.lastInsertRowid || 0),
+    changes: Number(result?.affectedRows || 0),
+    lastInsertRowid: Number(result?.insertId || 0),
   };
 }
 
 async function insertAndGetId(sql, params = []) {
-  if (isMysql) {
-    const [result] = await mysqlPool.query(sql, params);
-    return Number(result.insertId);
-  }
-  if (isPostgres) {
-    const pgSql = convertPlaceholdersToPg(sql) + ' RETURNING id';
-    const res = await pgPool.query(pgSql, params);
-    return res.rows[0]?.id;
-  }
-  const stmt = sqliteDb.prepare(sql);
-  const info = stmt.run(...params);
-  return Number(info.lastInsertRowid);
+  const [result] = await mysqlPool.query(sql, params);
+  return Number(result.insertId);
 }
 
-const keyCol = isMysql ? '`key`' : 'key';
+const keyCol = '`key`';
 
 async function createTables() {
-  const idType = isMysql
-    ? 'INT AUTO_INCREMENT PRIMARY KEY'
-    : isPostgres
-    ? 'SERIAL PRIMARY KEY'
-    : 'INTEGER PRIMARY KEY AUTOINCREMENT';
-  const moneyType = isMysql || isPostgres ? 'BIGINT' : 'INTEGER';
-  const boolTrue = isPostgres ? 'TRUE' : '1';
-  const boolFalse = isPostgres ? 'FALSE' : '0';
-  const boolType = isMysql ? 'TINYINT(1)' : isPostgres ? 'BOOLEAN' : 'INTEGER';
-  const tableSuffix = isMysql ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : '';
-  const vc = (n) => (isMysql ? `VARCHAR(${n})` : 'TEXT');
-  const txtNoDef = 'TEXT';
+  const tableSuffix = ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
 
   const statements = [
     `CREATE TABLE IF NOT EXISTS admins (
-      id ${idType},
-      name ${vc(180)} NOT NULL,
-      email ${vc(191)} NOT NULL UNIQUE,
-      password_hash ${vc(255)} NOT NULL,
-      role ${vc(60)} NOT NULL DEFAULT 'sales_admin',
-      created_at ${vc(64)} NOT NULL
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(180) NOT NULL,
+      email VARCHAR(191) NOT NULL UNIQUE,
+      password_hash VARCHAR(255) NOT NULL,
+      role VARCHAR(60) NOT NULL DEFAULT 'sales_admin',
+      created_at VARCHAR(64) NOT NULL
     )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS products (
-      id ${idType},
-      sku ${vc(100)} NOT NULL UNIQUE,
-      name ${vc(255)} NOT NULL,
-      category ${vc(120)} NOT NULL,
-      description ${txtNoDef} NOT NULL,
-      specifications ${txtNoDef},
-      price_ugx ${moneyType} NOT NULL,
-      unit_label ${vc(80)} NOT NULL DEFAULT 'Unit',
-      stock_qty INTEGER NOT NULL DEFAULT 10,
-      bulk_min_qty INTEGER NOT NULL DEFAULT 5,
-      image_url ${vc(500)} NOT NULL,
-      featured ${boolType} NOT NULL DEFAULT ${boolFalse},
-      active ${boolType} NOT NULL DEFAULT ${boolTrue},
-      created_at ${vc(64)} NOT NULL,
-      updated_at ${vc(64)} NOT NULL
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      sku VARCHAR(100) NOT NULL UNIQUE,
+      name VARCHAR(255) NOT NULL,
+      category VARCHAR(120) NOT NULL,
+      description TEXT NOT NULL,
+      specifications TEXT,
+      price_ugx BIGINT NOT NULL,
+      unit_label VARCHAR(80) NOT NULL DEFAULT 'Unit',
+      stock_qty INT NOT NULL DEFAULT 10,
+      bulk_min_qty INT NOT NULL DEFAULT 5,
+      image_url VARCHAR(500) NOT NULL,
+      featured TINYINT(1) NOT NULL DEFAULT 0,
+      active TINYINT(1) NOT NULL DEFAULT 1,
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL
     )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS orders (
-      id ${idType},
-      reference_code ${vc(100)} NOT NULL UNIQUE,
-      customer_id INTEGER DEFAULT NULL,
-      customer_name ${vc(200)} NOT NULL,
-      customer_phone ${vc(60)} NOT NULL,
-      customer_email ${vc(191)} DEFAULT '',
-      district ${vc(120)} NOT NULL,
-      delivery_type ${vc(60)} NOT NULL,
-      delivery_address ${vc(400)} DEFAULT '',
-      prison_unit ${vc(255)} DEFAULT '',
-      payment_method ${vc(120)} NOT NULL,
-      payment_status ${vc(60)} NOT NULL DEFAULT 'pending_proof',
-      order_status ${vc(60)} NOT NULL DEFAULT 'pending_verification',
-      subtotal_ugx ${moneyType} NOT NULL,
-      delivery_fee_ugx ${moneyType} NOT NULL DEFAULT 0,
-      total_ugx ${moneyType} NOT NULL,
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      reference_code VARCHAR(100) NOT NULL UNIQUE,
+      customer_id INT DEFAULT NULL,
+      customer_name VARCHAR(200) NOT NULL,
+      customer_phone VARCHAR(60) NOT NULL,
+      customer_email VARCHAR(191) DEFAULT '',
+      district VARCHAR(120) NOT NULL,
+      delivery_type VARCHAR(60) NOT NULL,
+      delivery_address VARCHAR(400) DEFAULT '',
+      prison_unit VARCHAR(255) DEFAULT '',
+      payment_method VARCHAR(120) NOT NULL,
+      payment_status VARCHAR(60) NOT NULL DEFAULT 'pending_proof',
+      order_status VARCHAR(60) NOT NULL DEFAULT 'pending_verification',
+      subtotal_ugx BIGINT NOT NULL,
+      delivery_fee_ugx BIGINT NOT NULL DEFAULT 0,
+      total_ugx BIGINT NOT NULL,
       items_json LONGTEXT NOT NULL,
-      payment_tx_ref ${vc(200)} DEFAULT '',
-      payment_proof_url ${vc(500)} DEFAULT '',
-      proof_notes ${txtNoDef},
-      verified_by ${vc(180)} DEFAULT '',
-      verified_at ${vc(64)} DEFAULT '',
-      admin_notes ${txtNoDef},
-      created_at ${vc(64)} NOT NULL,
-      updated_at ${vc(64)} NOT NULL
-    )${tableSuffix}`.replace('LONGTEXT', isMysql ? 'LONGTEXT' : 'TEXT'),
+      payment_tx_ref VARCHAR(200) DEFAULT '',
+      payment_proof_url VARCHAR(500) DEFAULT '',
+      proof_notes TEXT,
+      verified_by VARCHAR(180) DEFAULT '',
+      verified_at VARCHAR(64) DEFAULT '',
+      admin_notes TEXT,
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL
+    )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS adverts (
-      id ${idType},
-      title ${vc(255)} NOT NULL,
-      subtitle ${txtNoDef},
-      badge_text ${vc(120)} DEFAULT 'OFFICIAL PROMO',
-      price_callout ${vc(120)} DEFAULT '',
-      cta_text ${vc(100)} DEFAULT 'Shop Now',
-      media_type ${vc(40)} NOT NULL DEFAULT 'image',
-      media_url ${vc(500)} NOT NULL,
-      animation_style ${vc(60)} NOT NULL DEFAULT 'ken-burns',
-      duration_sec INTEGER NOT NULL DEFAULT 6,
-      active ${boolType} NOT NULL DEFAULT ${boolTrue},
-      sort_order INTEGER NOT NULL DEFAULT 0,
-      created_at ${vc(64)} NOT NULL
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      title VARCHAR(255) NOT NULL,
+      subtitle TEXT,
+      badge_text VARCHAR(120) DEFAULT 'OFFICIAL PROMO',
+      price_callout VARCHAR(120) DEFAULT '',
+      cta_text VARCHAR(100) DEFAULT 'Shop Now',
+      media_type VARCHAR(40) NOT NULL DEFAULT 'image',
+      media_url VARCHAR(500) NOT NULL,
+      animation_style VARCHAR(60) NOT NULL DEFAULT 'ken-burns',
+      duration_sec INT NOT NULL DEFAULT 6,
+      active TINYINT(1) NOT NULL DEFAULT 1,
+      sort_order INT NOT NULL DEFAULT 0,
+      created_at VARCHAR(64) NOT NULL
     )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS news (
-      id ${idType},
-      title ${vc(255)} NOT NULL,
-      category ${vc(120)} NOT NULL DEFAULT 'Institutional News',
-      summary ${txtNoDef} NOT NULL,
-      content ${txtNoDef} NOT NULL,
-      image_url ${vc(500)} DEFAULT '',
-      author ${vc(200)} NOT NULL DEFAULT 'UPS Public Relations & Production Desk',
-      published ${boolType} NOT NULL DEFAULT ${boolTrue},
-      created_at ${vc(64)} NOT NULL,
-      updated_at ${vc(64)} NOT NULL
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      title VARCHAR(255) NOT NULL,
+      category VARCHAR(120) NOT NULL DEFAULT 'Institutional News',
+      summary TEXT NOT NULL,
+      content TEXT NOT NULL,
+      image_url VARCHAR(500) DEFAULT '',
+      author VARCHAR(200) NOT NULL DEFAULT 'UPS Public Relations & Production Desk',
+      published TINYINT(1) NOT NULL DEFAULT 1,
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL
     )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS transactions (
-      id ${idType},
-      tx_date ${vc(32)} NOT NULL,
-      tx_type ${vc(40)} NOT NULL,
-      category ${vc(120)} NOT NULL,
-      payment_method ${vc(120)} NOT NULL,
-      amount_ugx ${moneyType} NOT NULL,
-      reference_code ${vc(120)} DEFAULT '',
-      customer_or_party ${vc(200)} DEFAULT '',
-      description ${txtNoDef} NOT NULL,
-      order_id INTEGER DEFAULT NULL,
-      recorded_by ${vc(180)} NOT NULL DEFAULT 'System',
-      created_at ${vc(64)} NOT NULL
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      tx_date VARCHAR(32) NOT NULL,
+      tx_type VARCHAR(40) NOT NULL,
+      category VARCHAR(120) NOT NULL,
+      payment_method VARCHAR(120) NOT NULL,
+      amount_ugx BIGINT NOT NULL,
+      reference_code VARCHAR(120) DEFAULT '',
+      customer_or_party VARCHAR(200) DEFAULT '',
+      description TEXT NOT NULL,
+      order_id INT DEFAULT NULL,
+      recorded_by VARCHAR(180) NOT NULL DEFAULT 'System',
+      created_at VARCHAR(64) NOT NULL
     )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS settings (
-      ${keyCol} ${vc(120)} PRIMARY KEY,
-      value ${txtNoDef} NOT NULL,
-      updated_at ${vc(64)} NOT NULL
+      \`key\` VARCHAR(120) PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at VARCHAR(64) NOT NULL
     )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS sms_logs (
-      id ${idType},
-      phone ${vc(60)} NOT NULL,
-      message ${txtNoDef} NOT NULL,
-      event_type ${vc(80)} NOT NULL,
-      reference_code ${vc(120)} DEFAULT '',
-      provider_status ${vc(80)} NOT NULL,
-      provider_response ${txtNoDef},
-      created_at ${vc(64)} NOT NULL
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      phone VARCHAR(60) NOT NULL,
+      message TEXT NOT NULL,
+      event_type VARCHAR(80) NOT NULL,
+      reference_code VARCHAR(120) DEFAULT '',
+      provider_status VARCHAR(80) NOT NULL,
+      provider_response TEXT,
+      created_at VARCHAR(64) NOT NULL
     )${tableSuffix}`,
     `CREATE TABLE IF NOT EXISTS customers (
-      id ${idType},
-      full_name ${vc(200)} NOT NULL,
-      phone ${vc(40)} NOT NULL UNIQUE,
-      email ${vc(191)} DEFAULT '',
-      password_hash ${vc(255)} NOT NULL,
-      default_district ${vc(120)} DEFAULT 'Kampala',
-      default_address ${vc(400)} DEFAULT '',
-      default_prison_unit ${vc(255)} DEFAULT '',
-      created_at ${vc(64)} NOT NULL,
-      updated_at ${vc(64)} NOT NULL
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      full_name VARCHAR(200) NOT NULL,
+      phone VARCHAR(40) NOT NULL UNIQUE,
+      email VARCHAR(191) DEFAULT '',
+      password_hash VARCHAR(255) NOT NULL,
+      default_district VARCHAR(120) DEFAULT 'Kampala',
+      default_address VARCHAR(400) DEFAULT '',
+      default_prison_unit VARCHAR(255) DEFAULT '',
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL
     )${tableSuffix}`,
   ];
 
   for (const stmt of statements) {
     await run(stmt);
-  }
-
-  // Idempotent migration: attach customer_id column to existing orders tables
-  try {
-    await run('ALTER TABLE orders ADD COLUMN customer_id INTEGER DEFAULT NULL');
-  } catch {
-    // Column already exists
   }
 }
 

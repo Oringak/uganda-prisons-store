@@ -14,16 +14,24 @@ services:
         value: production
       - key: JWT_SECRET
         generateValue: true
-      - key: DATABASE_URL
-        fromDatabase:
-          name: ups-store-db
-          property: connectionString
+      - key: MYSQL_HOST
+        sync: false
+      - key: MYSQL_PORT
+        value: "3306"
+      - key: MYSQL_USER
+        sync: false
+      - key: MYSQL_PASSWORD
+        sync: false
+      - key: MYSQL_DATABASE
+        value: ups_store
+      - key: MYSQL_SSL
+        value: "true"
       - key: ADMIN_EMAIL
         value: admin@prisons.go.ug
       - key: ADMIN_PASSWORD
         sync: false
       - key: AWS_REGION
-        value: eu-west-1
+        value: eu-north-1
       - key: AWS_S3_BUCKET
         sync: false
       - key: AWS_ACCESS_KEY_ID
@@ -35,13 +43,6 @@ services:
       - key: YOOLA_SMS_API_KEY
         sync: false
       - key: YOOLA_SMS_SENDER_ID
-        value: UPS-STORE
+        value: YoolaSMS
       - key: YOOLA_SMS_SANDBOX
         value: "false"
-
-databases:
-  - name: ups-store-db
-    plan: free
-    region: frankfurt
-    databaseName: ups_store
-    user: ups_admin
