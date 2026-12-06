@@ -3,6 +3,26 @@
   "outputDirectory": "dist",
   "headers": [
     {
+      "source": "/sw.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Service-Worker-Allowed", "value": "/" }
+      ]
+    },
+    {
+      "source": "/manifest.json",
+      "headers": [
+        { "key": "Content-Type", "value": "application/manifest+json" }
+      ]
+    },
+    {
+      "source": "/downloads/(.*)\\.apk",
+      "headers": [
+        { "key": "Content-Type", "value": "application/vnd.android.package-archive" },
+        { "key": "Content-Disposition", "value": "attachment; filename=\"UPS-Market-Official-App.apk\"" }
+      ]
+    },
+    {
       "source": "/docs/(.*)\\.pdf",
       "headers": [
         { "key": "Content-Type", "value": "application/pdf" },
@@ -27,7 +47,7 @@
       "destination": "https://uganda-prisons-service-store.onrender.com/uploads/:path*"
     },
     {
-      "source": "/((?!assets/|images/|docs/|api/|uploads/).*)",
+      "source": "/((?!assets/|images/|icons/|docs/|downloads/|api/|uploads/|manifest\\.json|sw\\.js).*)",
       "destination": "/index.html"
     }
   ]

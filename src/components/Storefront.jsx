@@ -38,6 +38,7 @@ import AdvertStage from './AdvertStage.jsx';
 import CheckoutModal from './CheckoutModal.jsx';
 import CustomerAuthModal from './CustomerAuthModal.jsx';
 import CustomerAccountModal from './CustomerAccountModal.jsx';
+import InstallAppBanner from './InstallAppBanner.jsx';
 import {
   apiFetch,
   customerFetch,
@@ -486,6 +487,9 @@ export default function Storefront({ onToast }) {
     <div className="jm-page">
       {/* Official Uganda Prisons Service Color Ribbon */}
       <div className="uganda-ribbon" />
+
+      {/* Installable Mobile App & Android APK Download Strip (Auto-hidden inside installed app) */}
+      <InstallAppBanner />
 
       {/* Jumia-Style Top Promo Banner */}
       <div className="jm-top-banner">
@@ -1397,6 +1401,7 @@ export default function Storefront({ onToast }) {
             <ul className="footer-links">
               <li><a href="#track-order">Track Your Order &amp; Proof</a></li>
               <li><button onClick={() => setUnitsModalOpen(true)}>26 Uganda Prisons Pickup Units</button></li>
+              <li><a href="/downloads/UPS-Market-Official-App.apk" download="UPS-Market-Official-App.apk">Download Android Mobile App (.APK)</a></li>
               <li><a href="tel:+256394915409">Call to Order: +256 394 915 409</a></li>
               <li><a href="https://wa.me/256394915409" target="_blank" rel="noreferrer">WhatsApp Support Desk</a></li>
             </ul>

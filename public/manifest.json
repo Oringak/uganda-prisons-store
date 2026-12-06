@@ -1,0 +1,46 @@
+{
+  "name": "UPS Market — Uganda Prisons Service Official Store",
+  "short_name": "UPS Market",
+  "description": "Official online shopping mobile app for Uganda Prisons Service Furniture, Genuine Leather Footwear & Certified Agricultural Seeds. Free bulk delivery & 26 Prison pickup units nationwide.",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#141619",
+  "theme_color": "#9e1b4d",
+  "categories": ["shopping", "business"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Official Price Chartlist",
+      "short_name": "Chartlist",
+      "url": "/#catalog",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Track Order & Pay Proof",
+      "short_name": "Track Order",
+      "url": "/#track-order",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

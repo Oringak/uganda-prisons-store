@@ -4297,6 +4297,80 @@ a {
   }
 }
 
+/* Mobile App Install Banner & Native Safe-Area Polish */
+.ups-install-banner {
+  background: #141619;
+  color: #ffffff;
+  border-bottom: 1.5px solid var(--ups-gold);
+  padding: 7px 0;
+}
+
+.ups-install-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ups-install-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ups-install-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1.5px solid var(--ups-gold);
+  flex-shrink: 0;
+}
+
+.ups-install-left strong {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--ups-gold-bright);
+  line-height: 1.15;
+}
+
+.ups-install-left span {
+  display: block;
+  font-size: 0.72rem;
+  color: #d1d5db;
+}
+
+.ups-install-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ups-install-close {
+  background: rgba(255, 255, 255, 0.12);
+  border: none;
+  color: #fff;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .ups-install-left span {
+    display: none;
+  }
+  .jm-mobile-bottom-nav {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    height: calc(58px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 @media print {
   .no-print,
   .admin-sidebar,

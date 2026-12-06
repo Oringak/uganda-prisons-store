@@ -1,0 +1,21 @@
+{
+  "appId": "ug.go.prisons.upsmarket",
+  "appName": "UPS Market",
+  "webDir": "dist",
+  "server": {
+    "url": "https://uganda-prisons-store.vercel.app",
+    "cleartext": false,
+    "allowNavigation": [
+      "uganda-prisons-store.vercel.app",
+      "*.vercel.app",
+      "*.onrender.com",
+      "*.amazonaws.com"
+    ]
+  },
+  "android": {
+    "backgroundColor": "#141619",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}

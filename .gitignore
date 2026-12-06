@@ -10,3 +10,7 @@ uploads/*
 *.log
 .DS_Store
 Thumbs.db
+android/
+*.jks
+*.keystore
+local.properties
