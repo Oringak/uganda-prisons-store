@@ -3,9 +3,11 @@
   "appName": "UPS Market",
   "webDir": "dist",
   "server": {
-    "url": "https://uganda-prisons-store.vercel.app",
+    "url": "https://uganda-prisons-store.netlify.app",
     "cleartext": false,
     "allowNavigation": [
+      "uganda-prisons-store.netlify.app",
+      "*.netlify.app",
       "uganda-prisons-store.vercel.app",
       "*.vercel.app",
       "*.onrender.com",
@@ -13,7 +15,7 @@
     ]
   },
   "android": {
-    "backgroundColor": "#141619",
+    "backgroundColor": "#9E1B4D",
     "allowMixedContent": false,
     "captureInput": true,
     "webContentsDebuggingEnabled": false
