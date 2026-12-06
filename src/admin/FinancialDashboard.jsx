@@ -135,6 +135,7 @@ export default function FinancialDashboard({ onToast }) {
   const methodRows = [
     { key: 'mtn_momo', label: 'MTN MoMo', amount: Number(byMethod.mtn_momo || 0), color: '#d97706' },
     { key: 'airtel_money', label: 'Airtel Money', amount: Number(byMethod.airtel_money || 0), color: '#dc2626' },
+    { key: 'card', label: 'Visa / Mastercard', amount: Number(byMethod.card || 0), color: '#7c3aed' },
     { key: 'bank_transfer', label: 'Bank Transfer', amount: Number(byMethod.bank_transfer || 0), color: '#164785' },
     { key: 'cash_on_delivery', label: 'Cash / Pay on Delivery', amount: Number(byMethod.cash_on_delivery || 0), color: '#15803d' },
   ];
@@ -339,6 +340,7 @@ export default function FinancialDashboard({ onToast }) {
               <option value="all">All Payment Channels</option>
               <option value="mtn_momo">MTN MoMo</option>
               <option value="airtel_money">Airtel Money</option>
+              <option value="card">Visa / Mastercard</option>
               <option value="bank_transfer">Bank Transfer</option>
               <option value="cash_on_delivery">Cash / POD</option>
             </select>
@@ -498,7 +500,7 @@ export default function FinancialDashboard({ onToast }) {
                 {(data?.recentWebhooks || []).length === 0 ? (
                   <tr>
                     <td colSpan="3" style={{ textAlign: 'center', color: 'var(--ink-muted)' }}>
-                      Incoming IntaSend / Bank / Sandbox payment callbacks log here automatically.
+                      Incoming Flutterwave / Bank / Sandbox payment callbacks log here automatically.
                     </td>
                   </tr>
                 ) : (

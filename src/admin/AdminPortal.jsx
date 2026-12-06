@@ -2076,19 +2076,19 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                   />
                 </div>
 
-                {/* INTASEND UGANDA PAYMENT GATEWAY & SETTLEMENT */}
+                {/* FLUTTERWAVE UGANDA PAYMENT GATEWAY (PRIMARY) */}
                 <div className="form-group full" style={{ borderTop: '2px solid #9e1b4d', paddingTop: 14, marginTop: 8 }}>
                   <h4 style={{ color: '#9e1b4d', marginBottom: 4 }}>
                     <ShieldCheck size={16} style={{ display: 'inline', marginRight: 6 }} />
-                    IntaSend Uganda Payment Gateway &amp; Settlement Configuration
+                    Flutterwave Uganda Payment Gateway (MTN MoMo, Airtel Money, Visa &amp; Mastercard)
                   </h4>
                   <p style={{ fontSize: '0.8rem', color: 'var(--ink-muted)', marginBottom: 8 }}>
-                    Connect your <strong>IntaSend</strong> merchant account so customer MTN MoMo &amp; Airtel Money prompts trigger automatically and funds settle directly to your configured Mobile Money account. Secret keys are stored strictly on the backend and never exposed to the mobile app.
+                    Connect your <strong>Flutterwave Uganda</strong> merchant account so MTN MoMo, Airtel Money, and Card payments verify automatically, issue official PDF receipts, update Daily Sales, and settle directly to your configured bank/payout account. Secret keys are stored strictly on the backend and never exposed to the mobile app.
                   </p>
                   <div className="alert alert-info" style={{ fontSize: '0.78rem', marginBottom: 0 }}>
-                    <strong>Webhook URL (Paste in IntaSend Dashboard → Settings → Webhooks):</strong>{' '}
-                    <code>{settingsData.gatewayStatus?.webhookUrl || 'https://uganda-prisons-store.netlify.app/api/payments/webhook/intasend'}</code>
-                    {' '}• Current Status:{' '}
+                    <strong>Flutterwave Webhook URL (Paste in Flutterwave Dashboard → Settings → Webhooks):</strong>{' '}
+                    <code>{settingsData.gatewayStatus?.webhookUrl || 'https://uganda-prisons-store.netlify.app/api/payments/webhook/flutterwave'}</code>
+                    {' '}• Active Mode:{' '}
                     <strong>{settingsData.gatewayStatus?.mode === 'live' ? 'LIVE PRODUCTION' : 'SANDBOX TEST MODE'}</strong>
                   </div>
                 </div>
@@ -2096,12 +2096,13 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                   <label className="form-label">Active Payment Gateway Provider</label>
                   <select
                     className="select"
-                    value={cfgForm.payment_gateway_provider || 'intasend'}
+                    value={cfgForm.payment_gateway_provider || 'flutterwave'}
                     onChange={(e) => setCfgForm({ ...cfgForm, payment_gateway_provider: e.target.value })}
                   >
-                    <option value="intasend">IntaSend Uganda (MTN MoMo + Airtel Money — Recommended)</option>
+                    <option value="flutterwave">Flutterwave Uganda (MTN MoMo + Airtel + Visa/Mastercard — Recommended)</option>
                     <option value="mtn_direct">MTN MoMo Open API Direct</option>
                     <option value="rukapay">RukaPay Uganda</option>
+                    <option value="intasend">IntaSend Uganda</option>
                     <option value="sandbox">Built-in Sandbox Simulator (Testing Only)</option>
                   </select>
                 </div>
@@ -2112,48 +2113,48 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                     value={cfgForm.payment_gateway_mode || 'sandbox'}
                     onChange={(e) => setCfgForm({ ...cfgForm, payment_gateway_mode: e.target.value })}
                   >
-                    <option value="sandbox">Sandbox / Test Mode (Test Prompts &amp; Receipts)</option>
-                    <option value="live">LIVE Mode (Real Customer Mobile Money Charges)</option>
+                    <option value="sandbox">Sandbox / Test Mode (Test Prompts &amp; PDF Receipts)</option>
+                    <option value="live">LIVE Mode (Real MTN, Airtel &amp; Card Charges)</option>
                   </select>
                 </div>
                 <div className="form-group">
-                  <label className="form-label">IntaSend Publishable Key (ISPubKey_...)</label>
+                  <label className="form-label">Flutterwave Public Key (FLWPUBK-...)</label>
                   <input
                     className="input"
-                    placeholder="ISPubKey_live_... or ISPubKey_test_..."
-                    value={cfgForm.intasend_public_key || ''}
-                    onChange={(e) => setCfgForm({ ...cfgForm, intasend_public_key: e.target.value })}
+                    placeholder="FLWPUBK-..."
+                    value={cfgForm.flutterwave_public_key || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, flutterwave_public_key: e.target.value })}
                   />
                 </div>
                 <div className="form-group">
                   <label className="form-label">
-                    IntaSend Secret Key {settingsData.settings.intasend_secret_key_masked ? `(Saved: ${settingsData.settings.intasend_secret_key_masked})` : ''}
+                    Flutterwave Secret Key {settingsData.settings.flutterwave_secret_key_masked ? `(Saved: ${settingsData.settings.flutterwave_secret_key_masked})` : ''}
                   </label>
                   <input
                     className="input"
                     type="password"
-                    placeholder="Paste ISSecretKey_live_... (kept strictly on backend)"
-                    value={cfgForm.intasend_secret_key === '__UNCHANGED__' ? '' : cfgForm.intasend_secret_key || ''}
-                    onChange={(e) => setCfgForm({ ...cfgForm, intasend_secret_key: e.target.value })}
+                    placeholder="Paste FLWSECK-... (kept strictly on backend)"
+                    value={cfgForm.flutterwave_secret_key === '__UNCHANGED__' ? '' : cfgForm.flutterwave_secret_key || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, flutterwave_secret_key: e.target.value })}
                   />
                 </div>
                 <div className="form-group">
                   <label className="form-label">
-                    IntaSend Webhook Challenge {settingsData.settings.intasend_webhook_challenge_masked ? `(Saved: ${settingsData.settings.intasend_webhook_challenge_masked})` : ''}
+                    Flutterwave Webhook Secret Hash (verif-hash) {settingsData.settings.flutterwave_secret_hash_masked ? `(Saved: ${settingsData.settings.flutterwave_secret_hash_masked})` : ''}
                   </label>
                   <input
                     className="input"
                     type="password"
-                    placeholder="Matching challenge string from IntaSend Webhook settings"
-                    value={cfgForm.intasend_webhook_challenge === '__UNCHANGED__' ? '' : cfgForm.intasend_webhook_challenge || ''}
-                    onChange={(e) => setCfgForm({ ...cfgForm, intasend_webhook_challenge: e.target.value })}
+                    placeholder="Exact Secret Hash from Flutterwave → Settings → Webhooks"
+                    value={cfgForm.flutterwave_secret_hash === '__UNCHANGED__' ? '' : cfgForm.flutterwave_secret_hash || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, flutterwave_secret_hash: e.target.value })}
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Settlement Receiving Mobile Money Account (MTN / Airtel)</label>
+                  <label className="form-label">Settlement Account / Mobile Money Reference</label>
                   <input
                     className="input"
-                    placeholder="e.g. 0772XXXXXX / 0394915409 (configure same payout number in IntaSend)"
+                    placeholder="e.g. Stanbic Bank / MTN MoMo settlement account"
                     value={cfgForm.intasend_settlement_phone || ''}
                     onChange={(e) => setCfgForm({ ...cfgForm, intasend_settlement_phone: e.target.value })}
                   />

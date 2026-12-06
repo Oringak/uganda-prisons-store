@@ -177,6 +177,7 @@ router.post('/orders', optionalCustomer, async (req, res) => {
     const validPayments = [
       'MTN Mobile Money (MoMo)',
       'Airtel Money',
+      'Visa / Mastercard (Flutterwave)',
       'Bank Transfer (UPS Account)',
       'Cash / Pay on Delivery',
     ];

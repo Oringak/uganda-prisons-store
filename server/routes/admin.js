@@ -786,7 +786,7 @@ async function buildFinancialAnalytics({ period = 'daily', date = '', search = '
   const cancelledOrders = periodOrders.filter((o) => o.order_status === 'cancelled').length;
 
   // Sales by payment method (verified collections ONLY!)
-  const byMethod = { mtn_momo: 0, airtel_money: 0, bank_transfer: 0, cash_on_delivery: 0 };
+  const byMethod = { mtn_momo: 0, airtel_money: 0, card: 0, bank_transfer: 0, cash_on_delivery: 0 };
   for (const r of periodReceipts) {
     const ch = r.channel_code || channelFromMethod(r.payment_method);
     byMethod[ch] = (byMethod[ch] || 0) + Number(r.amount_paid_ugx || 0);
@@ -1067,6 +1067,8 @@ router.get('/settings', async (req, res) => {
     const safeSettings = { ...settings };
     const secretFields = [
       'yoola_sms_api_key',
+      'flutterwave_secret_key',
+      'flutterwave_secret_hash',
       'intasend_secret_key',
       'intasend_webhook_challenge',
       'rukapay_secret_key',
@@ -1090,9 +1092,10 @@ router.get('/settings', async (req, res) => {
         mode: gatewayConfig.mode,
         requestedMode: gatewayConfig.requestedMode,
         liveReady: gatewayConfig.liveReady,
+        flutterwaveConfigured: Boolean(gatewayConfig.flutterwave.secretKey),
         intasendConfigured: Boolean(gatewayConfig.intasend.secretKey),
         settlementPhone: gatewayConfig.intasend.settlementPhone,
-        webhookUrl: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/intasend',
+        webhookUrl: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/flutterwave',
       },
       yoolaStatus: {
         configured: yoolaConfig.configured,
@@ -1134,6 +1137,9 @@ router.put('/settings', async (req, res) => {
       'aws_s3_public_url',
       'payment_gateway_provider',
       'payment_gateway_mode',
+      'flutterwave_public_key',
+      'flutterwave_secret_key',
+      'flutterwave_secret_hash',
       'intasend_public_key',
       'intasend_secret_key',
       'intasend_webhook_challenge',
@@ -1149,6 +1155,8 @@ router.put('/settings', async (req, res) => {
 
     const protectedSecrets = new Set([
       'yoola_sms_api_key',
+      'flutterwave_secret_key',
+      'flutterwave_secret_hash',
       'intasend_secret_key',
       'intasend_webhook_challenge',
       'rukapay_secret_key',

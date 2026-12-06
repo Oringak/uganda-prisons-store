@@ -6,6 +6,7 @@ const {
   initiatePayment,
   verifyAndCompletePayment,
   markPaymentFailed,
+  verifyFlutterwaveOnServer,
   pollLiveProviderStatus,
   parseOrderItems,
 } = require('../services/paymentEngine');
@@ -27,7 +28,13 @@ router.get('/config', async (req, res) => {
         accountNumber: cfg.bank.accountNumber,
         branch: cfg.bank.branch,
       },
-      channels: ['MTN Mobile Money (MoMo)', 'Airtel Money', 'Bank Transfer (UPS Account)', 'Cash / Pay on Delivery'],
+      channels: [
+        'MTN Mobile Money (MoMo)',
+        'Airtel Money',
+        'Visa / Mastercard (Flutterwave)',
+        'Bank Transfer (UPS Account)',
+        'Cash / Pay on Delivery',
+      ],
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -104,7 +111,28 @@ router.post('/webhook/:provider', async (req, res) => {
     let amountUgx = null;
     let failReason = '';
 
-    if (provider === 'intasend') {
+    if (provider === 'flutterwave') {
+      const secretHash = cfg.flutterwave.secretHash;
+      const incomingHash = req.headers['verif-hash'] || '';
+      signatureValid = !secretHash || incomingHash === secretHash;
+      const d = payload.data || payload;
+      providerRef = String(d.flw_ref || d.id || '');
+      orderRef = d.tx_ref || d.meta?.order_reference || '';
+      state = String(d.status || '').toUpperCase();
+      amountUgx = Number(d.amount || d.charged_amount || 0) || null;
+      failReason = d.processor_response || '';
+
+      // Double-verify directly with Flutterwave's /v3/transactions/{id}/verify API when live secret key is configured
+      if (signatureValid && cfg.flutterwave.secretKey && (d.id || d.tx_ref)) {
+        const verifiedTx = await verifyFlutterwaveOnServer({ flwTxId: d.id, txRef: d.tx_ref });
+        if (verifiedTx) {
+          state = String(verifiedTx.status || state).toUpperCase();
+          amountUgx = Number(verifiedTx.amount || amountUgx || 0) || null;
+          providerRef = verifiedTx.flw_ref || String(verifiedTx.id || providerRef);
+          orderRef = verifiedTx.tx_ref || orderRef;
+        }
+      }
+    } else if (provider === 'intasend') {
       const challenge = cfg.intasend.webhookChallenge;
       signatureValid = !challenge || payload.challenge === challenge;
       providerRef = payload.provider_ref || payload.invoice_id || payload.mpesa_reference || payload.clearing_status_id || '';
@@ -176,8 +204,8 @@ router.post('/webhook/:provider', async (req, res) => {
     }
     if (!payment && orderRef) {
       payment = await get(
-        'SELECT * FROM payments WHERE UPPER(order_reference) = ? OR UPPER(bank_payment_ref) = ? ORDER BY id DESC LIMIT 1',
-        [String(orderRef).toUpperCase(), String(orderRef).toUpperCase()]
+        'SELECT * FROM payments WHERE idempotency_key = ? OR UPPER(order_reference) = ? OR UPPER(bank_payment_ref) = ? ORDER BY id DESC LIMIT 1',
+        [String(orderRef), String(orderRef).toUpperCase(), String(orderRef).toUpperCase()]
       );
     }
 

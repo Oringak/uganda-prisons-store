@@ -41,6 +41,13 @@ const PAYMENT_OPTIONS = [
     isMobileMoney: true,
   },
   {
+    id: 'Visa / Mastercard (Flutterwave)',
+    label: 'Visa / Mastercard (Debit & Credit Card)',
+    desc: 'Pay securely via Flutterwave PCI-DSS card checkout with instant PDF receipt.',
+    icon: CreditCard,
+    isMobileMoney: false,
+  },
+  {
     id: 'Bank Transfer (UPS Account)',
     label: 'Bank Transfer (UPS Account)',
     desc: 'Receive official UPS bank details & unique payment reference.',
@@ -101,6 +108,7 @@ export default function CheckoutModal({
   const [paymentData, setPaymentData] = useState(null);
   const [gatewayMode, setGatewayMode] = useState('sandbox');
   const [gatewayInstructions, setGatewayInstructions] = useState('');
+  const [checkoutUrl, setCheckoutUrl] = useState('');
   const [bankDetails, setBankDetails] = useState(null);
   const [verifiedReceipt, setVerifiedReceipt] = useState(null);
   const [checkingStatus, setCheckingStatus] = useState(false);
@@ -180,6 +188,7 @@ export default function CheckoutModal({
     if (init.payment) setPaymentData(init.payment);
     if (init.gatewayMode) setGatewayMode(init.gatewayMode);
     if (init.instructions) setGatewayInstructions(init.instructions);
+    if (init.checkoutUrl) setCheckoutUrl(init.checkoutUrl);
     if (init.bankDetails) setBankDetails(init.bankDetails);
     if (init.receipt) setVerifiedReceipt(init.receipt);
     return init;
@@ -547,7 +556,7 @@ export default function CheckoutModal({
                 <div className="jm-step-card">
                   <div className="jm-step-head">
                     <span><span className="jm-step-num">3</span> SECURE PAYMENT METHOD</span>
-                    <span className="status-badge badge-green">IntaSend Uganda Ready</span>
+                    <span className="status-badge badge-green">Flutterwave Uganda Ready</span>
                   </div>
                   <div className="jm-step-body">
                     <div className="form-grid" style={{ marginBottom: 12 }}>
@@ -591,6 +600,12 @@ export default function CheckoutModal({
                             You will receive a secure payment approval prompt directly on your phone. <strong>We never ask for or store your Mobile Money PIN.</strong>
                           </span>
                         </div>
+                      </div>
+                    )}
+
+                    {paymentMethod === 'Visa / Mastercard (Flutterwave)' && (
+                      <div className="alert alert-info" style={{ fontSize: '0.82rem', marginBottom: 0 }}>
+                        <strong>Visa / Mastercard via Flutterwave Uganda:</strong> You will be directed to Flutterwave&apos;s secure PCI-DSS encrypted payment page. Your card details are never stored on our servers, and your official PDF receipt is generated automatically once verified.
                       </div>
                     )}
 
@@ -819,8 +834,11 @@ export default function CheckoutModal({
                 </div>
               </div>
 
-              {/* MOBILE MONEY APPROVAL PROMPT FLOW */}
-              {(createdOrder.payment_method === 'MTN Mobile Money (MoMo)' || createdOrder.payment_method === 'Airtel Money') && paymentData && (
+              {/* MOBILE MONEY & CARD GATEWAY APPROVAL FLOW */}
+              {(createdOrder.payment_method === 'MTN Mobile Money (MoMo)' ||
+                createdOrder.payment_method === 'Airtel Money' ||
+                createdOrder.payment_method === 'Visa / Mastercard (Flutterwave)') &&
+                paymentData && (
                 <div className="panel-card" style={{ background: '#fdf2f6', border: '1px solid #f0b6cb' }}>
                   {paymentData.status === 'failed' || paymentData.status === 'cancelled' ? (
                     <div>
@@ -829,14 +847,14 @@ export default function CheckoutModal({
                         <strong>Payment {paymentData.status === 'cancelled' ? 'Cancelled' : 'Failed'}</strong>
                       </div>
                       <p style={{ fontSize: '0.86rem', color: '#4b5563', marginBottom: 12 }}>
-                        {paymentData.failure_reason || 'The mobile money payment was not completed. Your order remains unpaid and no paid receipt was generated.'}
+                        {paymentData.failure_reason || 'The payment was not completed. Your order remains unpaid and no paid receipt was generated.'}
                       </p>
                       <button
                         type="button"
                         className="btn btn-primary"
                         onClick={() => initiateGatewayForOrder(createdOrder, createdOrder.payment_method, momoPhone || createdOrder.customer_phone)}
                       >
-                        <RefreshCw size={15} /> Retry Payment Prompt
+                        <RefreshCw size={15} /> Retry Payment
                       </button>
                     </div>
                   ) : (
@@ -844,20 +862,34 @@ export default function CheckoutModal({
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#9e1b4d' }}>
                           <Loader2 size={22} className="spin" />
-                          <strong>Waiting for Payment Approval on +{paymentData.payer_phone}</strong>
+                          <strong>
+                            {createdOrder.payment_method === 'Visa / Mastercard (Flutterwave)'
+                              ? 'Complete Secure Card Payment via Flutterwave'
+                              : `Waiting for Payment Approval on +${paymentData.payer_phone}`}
+                          </strong>
                         </div>
                         <span className="status-badge badge-gold">
-                          {gatewayMode === 'live' ? 'LIVE INTASEND GATEWAY' : 'SANDBOX TEST MODE'}
+                          {gatewayMode === 'live' ? 'LIVE FLUTTERWAVE GATEWAY' : 'SANDBOX TEST MODE'}
                         </span>
                       </div>
                       <p style={{ fontSize: '0.85rem', color: '#374151', marginBottom: 12 }}>
-                        {gatewayInstructions || 'Check your phone now and approve the Mobile Money payment prompt using your PIN. Your official PDF receipt will appear automatically once verified.'}
+                        {gatewayInstructions || 'Approve the payment prompt on your phone or secure checkout page. Your official PDF receipt will appear automatically once verified.'}
                       </p>
                       <div style={{ fontSize: '0.8rem', color: '#6b7280', marginBottom: 12 }}>
                         Amount: <strong>{formatUgx(paymentData.amount_ugx)}</strong> • Gateway Ref: <code>{paymentData.provider_ref}</code>
                       </div>
 
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        {checkoutUrl && (
+                          <a
+                            href={checkoutUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn-primary btn-sm"
+                          >
+                            <CreditCard size={14} /> Open Secure Flutterwave Payment
+                          </a>
+                        )}
                         <button type="button" className="btn btn-primary btn-sm" disabled={checkingStatus} onClick={handleCheckPaymentStatus}>
                           <RefreshCw size={14} /> {checkingStatus ? 'Checking...' : 'Check Verification Status'}
                         </button>

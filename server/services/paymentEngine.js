@@ -13,6 +13,7 @@ function channelFromMethod(method) {
   const m = String(method || '').toLowerCase();
   if (m.includes('mtn') || m.includes('momo')) return 'mtn_momo';
   if (m.includes('airtel')) return 'airtel_money';
+  if (m.includes('visa') || m.includes('mastercard') || m.includes('card')) return 'card';
   if (m.includes('bank')) return 'bank_transfer';
   return 'cash_on_delivery';
 }
@@ -21,6 +22,7 @@ function channelLabel(channel) {
   const map = {
     mtn_momo: 'MTN MoMo',
     airtel_money: 'Airtel Money',
+    card: 'Visa / Mastercard',
     bank_transfer: 'Bank Transfer',
     cash_on_delivery: 'Cash / Pay on Delivery',
   };
@@ -38,8 +40,11 @@ function parseOrderItems(order) {
 
 async function getGatewayConfig() {
   const s = await getSettingsMap();
-  const provider = (s.payment_gateway_provider || process.env.PAYMENT_GATEWAY_PROVIDER || 'sandbox').toLowerCase();
+  const provider = (s.payment_gateway_provider || process.env.PAYMENT_GATEWAY_PROVIDER || 'flutterwave').toLowerCase();
   const mode = (s.payment_gateway_mode || process.env.PAYMENT_GATEWAY_MODE || 'sandbox').toLowerCase();
+  const flwPublic = s.flutterwave_public_key || process.env.FLUTTERWAVE_PUBLIC_KEY || '';
+  const flwSecret = s.flutterwave_secret_key || process.env.FLUTTERWAVE_SECRET_KEY || '';
+  const flwHash = s.flutterwave_secret_hash || process.env.FLUTTERWAVE_SECRET_HASH || '';
   const intasendSecret = s.intasend_secret_key || process.env.INTASEND_SECRET_KEY || '';
   const intasendPublic = s.intasend_public_key || process.env.INTASEND_PUBLIC_KEY || '';
   const intasendChallenge = s.intasend_webhook_challenge || process.env.INTASEND_WEBHOOK_CHALLENGE || '';
@@ -52,6 +57,7 @@ async function getGatewayConfig() {
   const bankWebhookSecret = s.bank_webhook_secret || process.env.BANK_WEBHOOK_SECRET || '';
 
   let liveReady = false;
+  if (provider === 'flutterwave' && flwSecret) liveReady = true;
   if (provider === 'intasend' && intasendSecret) liveReady = true;
   if (provider === 'rukapay' && rukapayKey && rukapaySecret) liveReady = true;
   if (provider === 'mtn_direct' && mtnSubKey && mtnApiUser && mtnApiKey) liveReady = true;
@@ -63,6 +69,12 @@ async function getGatewayConfig() {
     mode: effectiveMode,
     requestedMode: mode,
     liveReady,
+    flutterwave: {
+      publicKey: flwPublic,
+      secretKey: flwSecret,
+      secretHash: flwHash,
+      baseUrl: 'https://api.flutterwave.com/v3',
+    },
     intasend: {
       publicKey: intasendPublic,
       secretKey: intasendSecret,
@@ -155,7 +167,7 @@ async function upsertDailySalesForPayment({ saleDate, amountUgx, channelCode, is
 
   const mtn = channelCode === 'mtn_momo' ? amt : 0;
   const airtel = channelCode === 'airtel_money' ? amt : 0;
-  const bank = channelCode === 'bank_transfer' ? amt : 0;
+  const bank = channelCode === 'bank_transfer' || channelCode === 'card' ? amt : 0;
   const cod = channelCode === 'cash_on_delivery' ? amt : 0;
 
   if (existing) {
@@ -222,6 +234,7 @@ async function initiatePayment({ order, paymentMethod, payerPhone = '', idempote
   let gatewayProvider = cfg.mode === 'live' ? cfg.provider : 'sandbox';
   let providerRef = '';
   let bankPaymentRef = '';
+  let checkoutUrl = '';
   let status = 'pending_approval';
   let instructions = '';
   let rawResp = {};
@@ -237,13 +250,86 @@ async function initiatePayment({ order, paymentMethod, payerPhone = '', idempote
     providerRef = `COD-${order.reference_code}`;
     status = 'pending_verification';
     instructions = 'Pay in cash or mobile money upon verified delivery or collection at your selected Uganda Prisons Service unit.';
+  } else if (channel === 'card') {
+    // Visa / Mastercard via Flutterwave Hosted Checkout (PCI-DSS compliant — we never handle card numbers)
+    if (cfg.mode === 'live' && cfg.provider === 'flutterwave' && cfg.flutterwave.secretKey) {
+      const resp = await fetch(`${cfg.flutterwave.baseUrl}/payments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cfg.flutterwave.secretKey}`,
+        },
+        body: JSON.stringify({
+          tx_ref: idemKey,
+          amount: amountUgx,
+          currency: 'UGX',
+          redirect_url: 'https://uganda-prisons-store.netlify.app/',
+          payment_options: 'card,mobilemoneyuganda',
+          customer: {
+            email: order.customer_email || 'sales@prisons.go.ug',
+            phonenumber: phone || order.customer_phone,
+            name: order.customer_name,
+          },
+          customizations: {
+            title: 'UPS Market — Uganda Prisons Service',
+            description: `Official Order ${order.reference_code}`,
+            logo: 'https://uganda-prisons-store.netlify.app/images/prisonslogo-1.png',
+          },
+          meta: { order_reference: order.reference_code },
+        }),
+      });
+      rawResp = await resp.json().catch(() => ({}));
+      if (!resp.ok || rawResp.status !== 'success') {
+        throw new Error(rawResp?.message || `Flutterwave card checkout initiation failed (${resp.status})`);
+      }
+      checkoutUrl = rawResp?.data?.link || '';
+      providerRef = idemKey;
+      gatewayProvider = 'flutterwave';
+      instructions = 'Open the secure Flutterwave Card Checkout window to pay with Visa or Mastercard. Your official PDF receipt will be issued automatically once verified.';
+    } else {
+      providerRef = `SBX-CARD-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999)}`;
+      gatewayProvider = 'sandbox';
+      rawResp = { mode: 'sandbox', channel: 'card', amountUgx };
+      instructions = 'Flutterwave Sandbox Mode active. Use the test controls below to simulate Visa/Mastercard approval, failure, or duplicate protection (switch to LIVE in Admin Settings once your Flutterwave keys are saved).';
+    }
   } else {
     // Mobile Money (MTN MoMo / Airtel Money) — never ask for or store customer PIN
     if (!phone || phone.length < 10) {
       throw new Error('Please enter a valid Uganda mobile money phone number (e.g. 0772123456 or 0701123456).');
     }
 
-    if (cfg.mode === 'live' && cfg.provider === 'intasend' && cfg.intasend.secretKey) {
+    if (cfg.mode === 'live' && cfg.provider === 'flutterwave' && cfg.flutterwave.secretKey) {
+      // Real Flutterwave Uganda Mobile Money Collection Push (MTN & Airtel)
+      const localPhone = phone.startsWith('256') ? '0' + phone.slice(3) : phone;
+      const resp = await fetch(`${cfg.flutterwave.baseUrl}/charges?type=mobile_money_uganda`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cfg.flutterwave.secretKey}`,
+        },
+        body: JSON.stringify({
+          tx_ref: idemKey,
+          amount: amountUgx,
+          currency: 'UGX',
+          network: channel === 'mtn_momo' ? 'MTN' : 'AIRTEL',
+          email: order.customer_email || 'sales@prisons.go.ug',
+          phone_number: localPhone,
+          fullname: order.customer_name,
+          redirect_url: 'https://uganda-prisons-store.netlify.app/',
+          meta: { order_reference: order.reference_code },
+        }),
+      });
+      rawResp = await resp.json().catch(() => ({}));
+      if (!resp.ok || rawResp.status !== 'success') {
+        throw new Error(rawResp?.message || `Flutterwave Uganda Mobile Money charge failed (${resp.status})`);
+      }
+      providerRef = String(rawResp?.data?.id || rawResp?.data?.flw_ref || idemKey);
+      checkoutUrl = rawResp?.meta?.authorization?.redirect || '';
+      gatewayProvider = 'flutterwave';
+      instructions = checkoutUrl
+        ? `Flutterwave authorization link generated for +${phone}. Complete authorization in the secure Flutterwave prompt to finalize payment.`
+        : `Payment prompt sent via Flutterwave to +${phone} (${channel === 'mtn_momo' ? 'MTN MoMo' : 'Airtel Money'}). Check your phone and enter your Mobile Money PIN to approve.`;
+    } else if (cfg.mode === 'live' && cfg.provider === 'intasend' && cfg.intasend.secretKey) {
       // Real IntaSend Uganda MTN & Airtel Mobile Money Collection Push API
       const firstName = String(order.customer_name || 'Customer').trim().split(/\s+/)[0] || 'Customer';
       const resp = await fetch(`${cfg.intasend.baseUrl}/api/v1/payment/intasend-xb-push/`, {
@@ -400,6 +486,7 @@ async function initiatePayment({ order, paymentMethod, payerPhone = '', idempote
     gatewayMode: cfg.mode,
     gatewayProvider,
     instructions,
+    checkoutUrl: checkoutUrl || null,
     bankDetails: channel === 'bank_transfer' ? { ...cfg.bank, paymentRef: bankPaymentRef } : null,
   };
 }
@@ -724,13 +811,57 @@ async function processRefund({ orderId, amountUgx, reason, adminName }) {
   return get('SELECT * FROM refunds WHERE id = ?', [refundId]);
 }
 
+async function verifyFlutterwaveOnServer({ flwTxId, txRef }) {
+  const cfg = await getGatewayConfig();
+  if (!cfg.flutterwave.secretKey) return null;
+  const endpoint = flwTxId && /^\d+$/.test(String(flwTxId))
+    ? `${cfg.flutterwave.baseUrl}/transactions/${encodeURIComponent(flwTxId)}/verify`
+    : `${cfg.flutterwave.baseUrl}/transactions/verify_by_reference?tx_ref=${encodeURIComponent(txRef)}`;
+  const resp = await fetch(endpoint, {
+    headers: { Authorization: `Bearer ${cfg.flutterwave.secretKey}` },
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data.status !== 'success') return null;
+  return data.data || null;
+}
+
 async function pollLiveProviderStatus(payment) {
   if (!payment || payment.status === 'paid' || payment.status === 'failed' || payment.status === 'cancelled') {
     return payment;
   }
   const cfg = await getGatewayConfig();
 
-  if (payment.gateway_provider === 'intasend' && cfg.intasend.secretKey && payment.provider_ref) {
+  if (payment.gateway_provider === 'flutterwave' && cfg.flutterwave.secretKey) {
+    try {
+      const tx = await verifyFlutterwaveOnServer({
+        flwTxId: payment.provider_ref,
+        txRef: payment.idempotency_key,
+      });
+      if (tx) {
+        const st = String(tx.status || '').toLowerCase();
+        if (st === 'successful' && String(tx.currency || 'UGX').toUpperCase() === 'UGX') {
+          await verifyAndCompletePayment({
+            payment,
+            providerRef: tx.flw_ref || String(tx.id || payment.provider_ref),
+            providerStatus: 'SUCCESSFUL',
+            verifiedAmountUgx: Number(tx.amount || payment.amount_ugx),
+            rawResponse: tx,
+            verifiedBy: 'Flutterwave Uganda Gateway',
+            gatewayProvider: 'flutterwave',
+          });
+        } else if (st === 'failed' || st === 'cancelled') {
+          await markPaymentFailed({
+            payment,
+            status: st,
+            reason: tx.processor_response || 'Flutterwave transaction failed or was cancelled.',
+            rawResponse: tx,
+          });
+        }
+      }
+    } catch {
+      // keep polling
+    }
+  } else if (payment.gateway_provider === 'intasend' && cfg.intasend.secretKey && payment.provider_ref) {
     try {
       const resp = await fetch(`${cfg.intasend.baseUrl}/api/v1/payment/status/`, {
         method: 'POST',
@@ -824,6 +955,7 @@ module.exports = {
   verifyAndCompletePayment,
   markPaymentFailed,
   processRefund,
+  verifyFlutterwaveOnServer,
   pollLiveProviderStatus,
   parseOrderItems,
 };
