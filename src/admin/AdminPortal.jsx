@@ -8,10 +8,13 @@ import {
   ExternalLink,
   FileText,
   Film,
+  Headphones,
+  KeyRound,
   Landmark,
   LayoutDashboard,
   LogOut,
   MessageSquare,
+  Monitor,
   Newspaper,
   Package,
   Plus,
@@ -20,6 +23,7 @@ import {
   Search,
   Send,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -31,6 +35,10 @@ import {
 } from 'lucide-react';
 import AdvertStage from '../components/AdvertStage.jsx';
 import FinancialDashboard from './FinancialDashboard.jsx';
+import SecurityCenter from './SecurityCenter.jsx';
+import CustomerCareDesk from './CustomerCareDesk.jsx';
+import RoleManagement from './RoleManagement.jsx';
+import { convertImageToHd } from '../utils/hdImage';
 import {
   adminFetch,
   formatDate,
@@ -46,29 +54,52 @@ const TAB_GROUPS = [
   {
     title: 'MARKETPLACE OPERATIONS',
     items: [
-      { id: 'overview', label: 'Seller Center Overview', icon: LayoutDashboard },
-      { id: 'orders', label: 'Orders & Verification', icon: ShoppingBag },
-      { id: 'customers', label: 'Registered Customers', icon: Users },
+      { id: 'overview', label: 'Seller Center Overview', icon: LayoutDashboard, roles: ['super_admin', 'system_admin'] },
+      { id: 'orders', label: 'Orders & Verification', icon: ShoppingBag, roles: ['super_admin', 'system_admin'] },
+      { id: 'customers', label: 'Registered Customers', icon: Users, roles: ['super_admin', 'system_admin'] },
     ],
   },
   {
-    title: 'CATALOG & MARKETING',
+    title: 'MEDIA & CATALOG (HD)',
     items: [
-      { id: 'products', label: 'Products & Price Tags', icon: Package },
-      { id: 'adverts', label: 'Adverts & Auto-Animation', icon: Film },
-      { id: 'news', label: 'News & Announcements', icon: Newspaper },
+      { id: 'products', label: 'Products & Price Tags', icon: Package, roles: ['super_admin', 'system_admin', 'media_admin'] },
+      { id: 'adverts', label: 'Adverts & Auto-Animation', icon: Film, roles: ['super_admin', 'system_admin', 'media_admin'] },
+      { id: 'news', label: 'News & Announcements', icon: Newspaper, roles: ['super_admin', 'system_admin', 'media_admin'] },
     ],
   },
   {
-    title: 'FINANCE & CLOUD SYSTEM',
+    title: 'FINANCE & CUSTOMER CARE',
     items: [
-      { id: 'finance', label: 'Financial Management', icon: Wallet },
-      { id: 'settings', label: 'Settings, AWS & Yoola SMS', icon: Settings },
+      { id: 'finance', label: 'Financial Management', icon: Wallet, roles: ['super_admin', 'system_admin', 'financial_admin'] },
+      { id: 'support', label: 'Customer Care Desk', icon: Headphones, roles: ['super_admin', 'system_admin', 'customer_care_admin'] },
+    ],
+  },
+  {
+    title: 'SECURITY, ROLES & SYSTEM',
+    items: [
+      { id: 'security', label: 'Cybersecurity Center', icon: ShieldAlert, roles: ['super_admin', 'system_admin', 'security_admin'] },
+      { id: 'roles', label: 'Admin Roles & Users', icon: KeyRound, roles: ['super_admin', 'system_admin'] },
+      { id: 'settings', label: 'Settings, Gateways & SMS', icon: Settings, roles: ['super_admin', 'system_admin'] },
     ],
   },
 ];
 
+const ROLE_LABELS = {
+  super_admin: 'Super Administrator',
+  system_admin: 'System Administrator',
+  media_admin: 'Media Administrator',
+  financial_admin: 'Financial Administrator',
+  security_admin: 'Security Analyst Administrator',
+  customer_care_admin: 'Customer Care Administrator',
+};
+
 const TABS = TAB_GROUPS.flatMap((g) => g.items);
+
+function getAllowedTabsForRole(role) {
+  const r = role || 'super_admin';
+  if (r === 'super_admin' || r === 'system_admin') return TABS;
+  return TABS.filter((t) => t.roles.includes(r));
+}
 
 export default function AdminPortal({ onNavigateStore, onToast }) {
   const [admin, setAdmin] = useState(null);
@@ -79,6 +110,8 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
   const [loggingIn, setLoggingIn] = useState(false);
 
   const [tab, setTab] = useState('overview');
+  const [desktopPrompt, setDesktopPrompt] = useState(null);
+  const [editingTx, setEditingTx] = useState(null);
   const [dashboard, setDashboard] = useState(null);
   const [orders, setOrders] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -106,6 +139,7 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
     description: '',
     specifications: '',
     price_ugx: '',
+    capital_cost_ugx: '',
     unit_label: 'Unit',
     stock_qty: 10,
     bulk_min_qty: 5,
@@ -185,7 +219,21 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
   }, []);
 
   useEffect(() => {
+    function onBeforeInstall(e) {
+      e.preventDefault();
+      setDesktopPrompt(e);
+    }
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  useEffect(() => {
     if (!admin) return;
+    const allowed = getAllowedTabsForRole(admin.role);
+    if (!allowed.some((t) => t.id === tab)) {
+      setTab(allowed[0]?.id || 'overview');
+      return;
+    }
     loadActiveTab(tab);
   }, [admin, tab]);
 
@@ -318,14 +366,17 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
     try {
       const fd = new FormData();
       Object.entries(prodForm).forEach(([k, v]) => fd.append(k, String(v)));
-      if (prodFile) fd.append('image', prodFile);
+      if (prodFile) {
+        const hdFile = await convertImageToHd(prodFile, 'product');
+        fd.append('image', hdFile);
+      }
 
       if (editingProduct) {
         await adminFetch(`/api/admin/products/${editingProduct.id}`, { method: 'PUT', body: fd });
-        onToast('Product updated on storefront & price chartlist!');
+        onToast('Product updated in HD on storefront & price chartlist!');
       } else {
         await adminFetch('/api/admin/products', { method: 'POST', body: fd });
-        onToast('New product uploaded with price tag!');
+        onToast('New product auto-processed in HD & published with price tag!');
       }
       resetProductForm();
       loadActiveTab('products');
@@ -344,6 +395,7 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
       description: '',
       specifications: '',
       price_ugx: '',
+      capital_cost_ugx: '',
       unit_label: 'Unit',
       stock_qty: 10,
       bulk_min_qty: 5,
@@ -351,6 +403,17 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
       active: true,
       image_url: '',
     });
+  }
+
+  async function handleDeleteOutOfStock() {
+    if (!window.confirm('Delete ALL out-of-stock products (stock = 0)? They will be safely archived in the Security Recovery Vault.')) return;
+    try {
+      const res = await adminFetch('/api/admin/products/out-of-stock', { method: 'DELETE' });
+      onToast(res.message);
+      loadActiveTab('products');
+    } catch (err) {
+      onToast(err.message);
+    }
   }
 
   async function handleDeleteProduct(id) {
@@ -406,10 +469,13 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
     try {
       const fd = new FormData();
       Object.entries(advForm).forEach(([k, v]) => fd.append(k, String(v)));
-      if (advFile) fd.append('media', advFile);
+      if (advFile) {
+        const mediaToSend = advFile.type.startsWith('image/') ? await convertImageToHd(advFile, 'advert') : advFile;
+        fd.append('media', mediaToSend);
+      }
 
       await adminFetch('/api/admin/adverts', { method: 'POST', body: fd });
-      onToast('Animated advert published to storefront screen!');
+      onToast('HD Animated advert published to storefront screen!');
       setAdvFile(null);
       setAdvPreviewUrl('');
       setAdvForm({
@@ -501,11 +567,20 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
   async function handleRecordTransaction(e) {
     e.preventDefault();
     try {
-      await adminFetch('/api/admin/transactions', {
-        method: 'POST',
-        body: JSON.stringify(txForm),
-      });
-      onToast('Daily financial transaction recorded!');
+      if (editingTx) {
+        await adminFetch(`/api/admin/transactions/${editingTx.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(txForm),
+        });
+        onToast('Financial record updated!');
+        setEditingTx(null);
+      } else {
+        await adminFetch('/api/admin/transactions', {
+          method: 'POST',
+          body: JSON.stringify(txForm),
+        });
+        onToast('Daily financial transaction recorded!');
+      }
       setTxForm({
         tx_date: new Date().toISOString().slice(0, 10),
         tx_type: 'income',
@@ -520,6 +595,17 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
     } catch (err) {
       onToast(err.message);
     }
+  }
+
+  async function handleInstallDesktopApp() {
+    if (desktopPrompt) {
+      desktopPrompt.prompt();
+      await desktopPrompt.userChoice.catch(() => {});
+      setDesktopPrompt(null);
+      return;
+    }
+    window.location.href = '/downloads/UPS-Market-Admin-Desktop.cmd';
+    onToast('Downloaded Windows Desktop Admin App launcher! Double-click it to open UPS Admin as a standalone Desktop App.');
   }
 
   async function handleDeleteTransaction(id) {
@@ -733,9 +819,14 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
         </form>
 
         <div className="sc-header-right">
-          <button className="btn btn-primary btn-sm" onClick={() => setTab('products')}>
-            <Plus size={14} /> Add Product
+          <button className="btn btn-outline btn-sm" onClick={handleInstallDesktopApp} title="Install Admin Center as a Desktop App">
+            <Monitor size={14} /> Desktop App
           </button>
+          {getAllowedTabsForRole(admin.role).some((t) => t.id === 'products') && (
+            <button className="btn btn-primary btn-sm" onClick={() => setTab('products')}>
+              <Plus size={14} /> Add Product
+            </button>
+          )}
           <button className="btn btn-gold btn-sm" onClick={onNavigateStore}>
             <ExternalLink size={14} /> Storefront
           </button>
@@ -757,33 +848,40 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                 {admin.name}
               </div>
               <div style={{ fontSize: '0.7rem', color: 'var(--ups-gold-bright)' }}>{admin.email}</div>
+              <div style={{ fontSize: '0.66rem', color: '#93c5fd', fontWeight: 700, marginTop: 2 }}>
+                {ROLE_LABELS[admin.role] || admin.role}
+              </div>
             </div>
           </div>
 
           <div style={{ flex: 1 }}>
-            {TAB_GROUPS.map((group) => (
-              <div key={group.title} className="sc-nav-group">
-                <div className="sc-nav-group-label">{group.title}</div>
-                {group.items.map((t) => {
-                  const Icon = t.icon;
-                  const showBadge =
-                    t.id === 'orders' && Number(dashboard?.stats?.pendingVerification || 0) > 0;
-                  return (
-                    <button
-                      key={t.id}
-                      className={`admin-nav-btn ${tab === t.id ? 'active' : ''}`}
-                      onClick={() => setTab(t.id)}
-                    >
-                      <Icon size={16} />
-                      <span style={{ flex: 1 }}>{t.label}</span>
-                      {showBadge && (
-                        <span className="sc-pending-pill">{dashboard.stats.pendingVerification}</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
+            {TAB_GROUPS.map((group) => {
+              const visibleItems = group.items.filter((t) => getAllowedTabsForRole(admin.role).some((a) => a.id === t.id));
+              if (visibleItems.length === 0) return null;
+              return (
+                <div key={group.title} className="sc-nav-group">
+                  <div className="sc-nav-group-label">{group.title}</div>
+                  {visibleItems.map((t) => {
+                    const Icon = t.icon;
+                    const showBadge =
+                      t.id === 'orders' && Number(dashboard?.stats?.pendingVerification || 0) > 0;
+                    return (
+                      <button
+                        key={t.id}
+                        className={`admin-nav-btn ${tab === t.id ? 'active' : ''}`}
+                        onClick={() => setTab(t.id)}
+                      >
+                        <Icon size={16} />
+                        <span style={{ flex: 1 }}>{t.label}</span>
+                        {showBadge && (
+                          <span className="sc-pending-pill">{dashboard.stats.pendingVerification}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
           </div>
 
           <div style={{ borderTop: '1px solid rgba(229,184,42,0.28)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1351,7 +1449,7 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                   </select>
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Price Tag (UGX) *</label>
+                  <label className="form-label">Selling Price Tag (UGX) *</label>
                   <input
                     className="input"
                     type="number"
@@ -1360,6 +1458,17 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                     placeholder="e.g. 1250000"
                     value={prodForm.price_ugx}
                     onChange={(e) => setProdForm({ ...prodForm, price_ugx: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Capital / Cost Price (UGX — For Auto Profit Analysis)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min="0"
+                    placeholder="e.g. 800000 (auto 65% if blank)"
+                    value={prodForm.capital_cost_ugx || ''}
+                    onChange={(e) => setProdForm({ ...prodForm, capital_cost_ugx: e.target.value })}
                   />
                 </div>
                 <div className="form-group">
@@ -1425,9 +1534,12 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                 </div>
               </div>
 
-              <div style={{ marginTop: 14 }}>
+              <div style={{ marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <button className="btn btn-primary" type="submit">
-                  <Plus size={16} /> {editingProduct ? 'Save Product Updates' : 'Publish Product to Storefront'}
+                  <Plus size={16} /> {editingProduct ? 'Save HD Product Updates' : 'Auto-HD & Publish Product to Storefront'}
+                </button>
+                <button type="button" className="btn btn-danger btn-sm" onClick={handleDeleteOutOfStock}>
+                  <Trash2 size={14} /> Delete All Out-of-Stock Goods (Stock = 0)
                 </button>
               </div>
             </form>
@@ -1904,9 +2016,32 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                   />
                 </div>
               </div>
-              <button className="btn btn-primary" style={{ marginTop: 12 }} type="submit">
-                <Plus size={15} /> Record Transaction
-              </button>
+              <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                <button className="btn btn-primary" type="submit">
+                  <Plus size={15} /> {editingTx ? 'Save Edited Transaction' : 'Record Transaction'}
+                </button>
+                {editingTx && (
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => {
+                      setEditingTx(null);
+                      setTxForm({
+                        tx_date: new Date().toISOString().slice(0, 10),
+                        tx_type: 'income',
+                        category: 'Walk-in Cash Sales',
+                        payment_method: 'Cash',
+                        amount_ugx: '',
+                        reference_code: '',
+                        customer_or_party: '',
+                        description: '',
+                      });
+                    }}
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+              </div>
             </form>
 
             {/* Filter & Export Bar */}
@@ -1971,9 +2106,30 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                         </strong>
                       </td>
                       <td className="no-print">
-                        <button className="btn btn-danger btn-sm" onClick={() => handleDeleteTransaction(t.id)}>
-                          <Trash2 size={13} />
-                        </button>
+                        <div style={{ display: 'flex', gap: 5 }}>
+                          <button
+                            className="btn btn-outline btn-sm"
+                            onClick={() => {
+                              setEditingTx(t);
+                              setTxForm({
+                                tx_date: t.tx_date,
+                                tx_type: t.tx_type,
+                                category: t.category,
+                                payment_method: t.payment_method,
+                                amount_ugx: String(t.amount_ugx),
+                                reference_code: t.reference_code || '',
+                                customer_or_party: t.customer_or_party || '',
+                                description: t.description || '',
+                              });
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                          >
+                            <Edit3 size={13} />
+                          </button>
+                          <button className="btn btn-danger btn-sm" onClick={() => handleDeleteTransaction(t.id)}>
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1982,6 +2138,15 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
             </div>
           </div>
         )}
+
+        {/* ==================== TAB: CUSTOMER CARE DESK ==================== */}
+        {tab === 'support' && <CustomerCareDesk onToast={onToast} />}
+
+        {/* ==================== TAB: CYBERSECURITY CENTER ==================== */}
+        {tab === 'security' && <SecurityCenter onToast={onToast} />}
+
+        {/* ==================== TAB: ADMIN ROLES & USERS ==================== */}
+        {tab === 'roles' && <RoleManagement currentAdmin={admin} onToast={onToast} />}
 
         {/* ==================== TAB 7: SETTINGS, AWS S3 & YOOLA SMS ==================== */}
         {tab === 'settings' && settingsData && (
@@ -2076,18 +2241,18 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                   />
                 </div>
 
-                {/* FLUTTERWAVE UGANDA PAYMENT GATEWAY (PRIMARY) */}
+                {/* UGANDA LIVE PAYMENT GATEWAY (PESAPAL / RELWORX / FLUTTERWAVE) */}
                 <div className="form-group full" style={{ borderTop: '2px solid #9e1b4d', paddingTop: 14, marginTop: 8 }}>
                   <h4 style={{ color: '#9e1b4d', marginBottom: 4 }}>
                     <ShieldCheck size={16} style={{ display: 'inline', marginRight: 6 }} />
-                    Flutterwave Uganda Payment Gateway (MTN MoMo, Airtel Money, Visa &amp; Mastercard)
+                    Live Uganda Payment Gateway Configuration (UGX — MTN MoMo, Airtel Money &amp; Cards)
                   </h4>
                   <p style={{ fontSize: '0.8rem', color: 'var(--ink-muted)', marginBottom: 8 }}>
-                    Connect your <strong>Flutterwave Uganda</strong> merchant account so MTN MoMo, Airtel Money, and Card payments verify automatically, issue official PDF receipts, update Daily Sales, and settle directly to your configured bank/payout account. Secret keys are stored strictly on the backend and never exposed to the mobile app.
+                    Choose <strong>Pesapal Uganda</strong> (Bank of Uganda licensed, Kampala office) or <strong>Relworx Uganda</strong> (instant Mobile Money PIN prompt &amp; instant settlement to your Mobile Money) or <strong>Flutterwave</strong>. Secret keys remain strictly on the server.
                   </p>
                   <div className="alert alert-info" style={{ fontSize: '0.78rem', marginBottom: 0 }}>
-                    <strong>Flutterwave Webhook URL (Paste in Flutterwave Dashboard → Settings → Webhooks):</strong>{' '}
-                    <code>{settingsData.gatewayStatus?.webhookUrl || 'https://uganda-prisons-store.netlify.app/api/payments/webhook/flutterwave'}</code>
+                    <strong>Live Webhook / IPN URL:</strong>{' '}
+                    <code>{settingsData.gatewayStatus?.webhookUrl || 'https://uganda-prisons-store.netlify.app/api/payments/webhook/pesapal'}</code>
                     {' '}• Active Mode:{' '}
                     <strong>{settingsData.gatewayStatus?.mode === 'live' ? 'LIVE PRODUCTION' : 'SANDBOX TEST MODE'}</strong>
                   </div>
@@ -2096,13 +2261,14 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                   <label className="form-label">Active Payment Gateway Provider</label>
                   <select
                     className="select"
-                    value={cfgForm.payment_gateway_provider || 'flutterwave'}
+                    value={cfgForm.payment_gateway_provider || 'pesapal'}
                     onChange={(e) => setCfgForm({ ...cfgForm, payment_gateway_provider: e.target.value })}
                   >
-                    <option value="flutterwave">Flutterwave Uganda (MTN MoMo + Airtel + Visa/Mastercard — Recommended)</option>
+                    <option value="pesapal">Pesapal Uganda API 3.0 (BoU Licensed — MTN, Airtel &amp; Cards — Recommended)</option>
+                    <option value="relworx">Relworx Uganda (Instant MTN &amp; Airtel Prompt + Instant MoMo Settlement)</option>
+                    <option value="flutterwave">Flutterwave Uganda (MTN, Airtel &amp; Visa/Mastercard)</option>
                     <option value="mtn_direct">MTN MoMo Open API Direct</option>
                     <option value="rukapay">RukaPay Uganda</option>
-                    <option value="intasend">IntaSend Uganda</option>
                     <option value="sandbox">Built-in Sandbox Simulator (Testing Only)</option>
                   </select>
                 </div>
@@ -2113,9 +2279,60 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                     value={cfgForm.payment_gateway_mode || 'sandbox'}
                     onChange={(e) => setCfgForm({ ...cfgForm, payment_gateway_mode: e.target.value })}
                   >
-                    <option value="sandbox">Sandbox / Test Mode (Test Prompts &amp; PDF Receipts)</option>
-                    <option value="live">LIVE Mode (Real MTN, Airtel &amp; Card Charges)</option>
+                    <option value="sandbox">Sandbox / Test Mode (Test PIN Prompts, Failure Alerts &amp; PDF Receipts)</option>
+                    <option value="live">LIVE Mode (Real UGX Customer Charges)</option>
                   </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Admin Technical Failure Alert Phone (SMS)</label>
+                  <input
+                    className="input"
+                    placeholder="+256783099384"
+                    value={cfgForm.admin_alert_phone || '+256783099384'}
+                    onChange={(e) => setCfgForm({ ...cfgForm, admin_alert_phone: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Pesapal Consumer Key (Live / Sandbox)</label>
+                  <input
+                    className="input"
+                    placeholder="Paste Pesapal Consumer Key"
+                    value={cfgForm.pesapal_consumer_key || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, pesapal_consumer_key: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">
+                    Pesapal Consumer Secret {settingsData.settings.pesapal_consumer_secret_masked ? `(Saved: ${settingsData.settings.pesapal_consumer_secret_masked})` : ''}
+                  </label>
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder="Paste Pesapal Consumer Secret"
+                    value={cfgForm.pesapal_consumer_secret === '__UNCHANGED__' ? '' : cfgForm.pesapal_consumer_secret || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, pesapal_consumer_secret: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Relworx Account Number (REL...)</label>
+                  <input
+                    className="input"
+                    placeholder="e.g. REL1234567890"
+                    value={cfgForm.relworx_account_no || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, relworx_account_no: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">
+                    Relworx API Key {settingsData.settings.relworx_api_key_masked ? `(Saved: ${settingsData.settings.relworx_api_key_masked})` : ''}
+                  </label>
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder="Paste Relworx API Key"
+                    value={cfgForm.relworx_api_key === '__UNCHANGED__' ? '' : cfgForm.relworx_api_key || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, relworx_api_key: e.target.value })}
+                  />
                 </div>
                 <div className="form-group">
                   <label className="form-label">Flutterwave Public Key (FLWPUBK-...)</label>
@@ -2133,39 +2350,35 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                   <input
                     className="input"
                     type="password"
-                    placeholder="Paste FLWSECK-... (kept strictly on backend)"
+                    placeholder="Paste FLWSECK-..."
                     value={cfgForm.flutterwave_secret_key === '__UNCHANGED__' ? '' : cfgForm.flutterwave_secret_key || ''}
                     onChange={(e) => setCfgForm({ ...cfgForm, flutterwave_secret_key: e.target.value })}
                   />
                 </div>
                 <div className="form-group">
                   <label className="form-label">
-                    Flutterwave Webhook Secret Hash (verif-hash) {settingsData.settings.flutterwave_secret_hash_masked ? `(Saved: ${settingsData.settings.flutterwave_secret_hash_masked})` : ''}
+                    Flutterwave Webhook Secret Hash {settingsData.settings.flutterwave_secret_hash_masked ? `(Saved: ${settingsData.settings.flutterwave_secret_hash_masked})` : ''}
                   </label>
                   <input
                     className="input"
                     type="password"
-                    placeholder="Exact Secret Hash from Flutterwave → Settings → Webhooks"
+                    placeholder="Matching verif-hash from Flutterwave"
                     value={cfgForm.flutterwave_secret_hash === '__UNCHANGED__' ? '' : cfgForm.flutterwave_secret_hash || ''}
                     onChange={(e) => setCfgForm({ ...cfgForm, flutterwave_secret_hash: e.target.value })}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Settlement Account / Mobile Money Reference</label>
-                  <input
-                    className="input"
-                    placeholder="e.g. Stanbic Bank / MTN MoMo settlement account"
-                    value={cfgForm.intasend_settlement_phone || ''}
-                    onChange={(e) => setCfgForm({ ...cfgForm, intasend_settlement_phone: e.target.value })}
                   />
                 </div>
 
                 {/* Yoola SMS */}
                 <div className="form-group full" style={{ borderTop: '1px solid var(--border)', paddingTop: 14, marginTop: 6 }}>
-                  <h4 style={{ color: 'var(--ups-green-deep)' }}>
-                    <MessageSquare size={16} style={{ display: 'inline', marginRight: 6 }} />
-                    Yoola SMS Configuration (https://yoolasms.com/api/v1/send)
-                  </h4>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <h4 style={{ color: 'var(--ups-green-deep)', margin: 0 }}>
+                      <MessageSquare size={16} style={{ display: 'inline', marginRight: 6 }} />
+                      Yoola SMS Configuration (https://yoolasms.com/api/v1/send)
+                    </h4>
+                    <a href="https://yoolasms.com/login" target="_blank" rel="noreferrer" className="btn btn-gold btn-sm">
+                      <ExternalLink size={13} /> Open Yoola SMS Login
+                    </a>
+                  </div>
                 </div>
                 <div className="form-group">
                   <label className="form-label">

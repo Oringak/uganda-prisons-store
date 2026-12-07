@@ -38,6 +38,7 @@ import AdvertStage from './AdvertStage.jsx';
 import CheckoutModal from './CheckoutModal.jsx';
 import CustomerAuthModal from './CustomerAuthModal.jsx';
 import CustomerAccountModal from './CustomerAccountModal.jsx';
+import CustomerCareModal from './CustomerCareModal.jsx';
 import InstallAppBanner from './InstallAppBanner.jsx';
 import {
   apiFetch,
@@ -144,6 +145,7 @@ export default function Storefront({ onToast }) {
   const [wishlistOpen, setWishlistOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [careOpen, setCareOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [customer, setCustomer] = useState(null);
   const [authModalMode, setAuthModalMode] = useState(null); // 'login' | 'register' | null
@@ -682,6 +684,9 @@ export default function Storefront({ onToast }) {
               </button>
               {helpOpen && (
                 <div className="jm-help-menu">
+                  <button type="button" onMouseDown={() => { setHelpOpen(false); setCareOpen(true); }} style={{ fontWeight: 800, color: '#9e1b4d' }}>
+                    Customer Care &amp; Complaints Desk
+                  </button>
                   <a href="#track-order" onMouseDown={() => setHelpOpen(false)}>Track Order &amp; Upload Proof</a>
                   <button type="button" onMouseDown={() => { setHelpOpen(false); setUnitsModalOpen(true); }}>
                     26 Uganda Prisons Pickup Units
@@ -2032,6 +2037,14 @@ export default function Storefront({ onToast }) {
       )}
 
       {/* ==================== NEWS ARTICLE MODAL ==================== */}
+      {careOpen && (
+        <CustomerCareModal
+          customer={customer}
+          onClose={() => setCareOpen(false)}
+          onToast={onToast}
+        />
+      )}
+
       {selectedArticle && (
         <div className="modal-backdrop" onClick={closeAllOverlays}>
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>

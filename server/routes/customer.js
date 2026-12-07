@@ -1,7 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { query, get, run, insertAndGetId } = require('../db');
-const { signCustomerToken, requireCustomer } = require('../middleware/auth');
+const { signCustomerToken, requireCustomer, createTrackedSession } = require('../middleware/auth');
 const { normalizeUgandaPhone, sendYoolaSms } = require('../services/yoolaSms');
 
 const router = express.Router();
@@ -83,7 +83,8 @@ router.post('/register', async (req, res) => {
     );
 
     const customer = sanitizeCustomer(await get('SELECT * FROM customers WHERE id = ?', [id]));
-    const token = signCustomerToken(customer);
+    const sid = await createTrackedSession({ userType: 'customer', user: customer, req });
+    const token = signCustomerToken(customer, sid);
 
     // Send Welcome SMS via Yoola SMS asynchronously
     sendYoolaSms({
@@ -123,13 +124,18 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid phone/email or password.' });
     }
 
+    if (Number(customer.active ?? 1) === 0) {
+      return res.status(403).json({ error: 'This customer account is temporarily suspended. Please contact Customer Care.' });
+    }
     const valid = await bcrypt.compare(String(password), customer.password_hash);
     if (!valid) {
       return res.status(401).json({ error: 'Invalid phone/email or password.' });
     }
 
+    await run('UPDATE customers SET last_login_at = ? WHERE id = ?', [new Date().toISOString(), customer.id]).catch(() => {});
     const safe = sanitizeCustomer(customer);
-    const token = signCustomerToken(safe);
+    const sid = await createTrackedSession({ userType: 'customer', user: safe, req });
+    const token = signCustomerToken(safe, sid);
     res.json({ token, customer: safe, message: `Welcome back, ${safe.full_name}!` });
   } catch (err) {
     res.status(500).json({ error: err.message });

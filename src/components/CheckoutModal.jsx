@@ -902,15 +902,23 @@ export default function CheckoutModal({
                               disabled={simulating}
                               onClick={() => handleSandboxOutcome('success')}
                             >
-                              <CheckCircle2 size={14} /> Simulate Phone PIN Approved (PAID)
+                              <CheckCircle2 size={14} /> Confirm PIN (PAID + PDF Receipt)
                             </button>
                             <button
                               type="button"
                               className="btn btn-danger btn-sm"
                               disabled={simulating}
-                              onClick={() => handleSandboxOutcome('failed')}
+                              onClick={() => handleSandboxOutcome('technical_error')}
                             >
-                              <AlertTriangle size={14} /> Simulate Failed
+                              <AlertTriangle size={14} /> Sim Technical Fail (SMS + Admin Alert)
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              disabled={simulating}
+                              onClick={() => handleSandboxOutcome('insufficient_funds')}
+                            >
+                              Sim Insufficient Funds (SMS Only)
                             </button>
                             <button
                               type="button"
@@ -918,7 +926,7 @@ export default function CheckoutModal({
                               disabled={simulating}
                               onClick={() => handleSandboxOutcome('cancelled')}
                             >
-                              Simulate Cancelled
+                              Sim Cancelled
                             </button>
                           </>
                         )}

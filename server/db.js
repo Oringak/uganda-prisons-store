@@ -337,10 +337,133 @@ async function createTables() {
       created_at VARCHAR(64) NOT NULL,
       INDEX idx_refunds_order_id (order_id)
     )${tableSuffix}`,
+    `CREATE TABLE IF NOT EXISTS active_sessions (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      session_id VARCHAR(120) NOT NULL UNIQUE,
+      user_type VARCHAR(24) NOT NULL,
+      user_id INT NOT NULL,
+      user_name VARCHAR(200) NOT NULL,
+      user_email VARCHAR(191) DEFAULT '',
+      user_role VARCHAR(60) DEFAULT 'customer',
+      ip_address VARCHAR(80) DEFAULT '',
+      user_agent VARCHAR(300) DEFAULT '',
+      revoked TINYINT(1) NOT NULL DEFAULT 0,
+      last_seen_at VARCHAR(64) NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      INDEX idx_sessions_user (user_type, user_id)
+    )${tableSuffix}`,
+    `CREATE TABLE IF NOT EXISTS blocked_ips (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      ip_address VARCHAR(80) NOT NULL UNIQUE,
+      reason VARCHAR(300) NOT NULL,
+      blocked_by VARCHAR(180) NOT NULL,
+      active TINYINT(1) NOT NULL DEFAULT 1,
+      created_at VARCHAR(64) NOT NULL
+    )${tableSuffix}`,
+    `CREATE TABLE IF NOT EXISTS security_events (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      event_type VARCHAR(80) NOT NULL,
+      severity VARCHAR(24) NOT NULL DEFAULT 'medium',
+      ip_address VARCHAR(80) DEFAULT '',
+      path VARCHAR(255) DEFAULT '',
+      user_identifier VARCHAR(191) DEFAULT '',
+      details TEXT NOT NULL,
+      resolved TINYINT(1) NOT NULL DEFAULT 0,
+      resolved_by VARCHAR(180) DEFAULT '',
+      created_at VARCHAR(64) NOT NULL,
+      INDEX idx_sec_events_type (event_type),
+      INDEX idx_sec_events_created (created_at)
+    )${tableSuffix}`,
+    `CREATE TABLE IF NOT EXISTS financial_reports (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      report_code VARCHAR(80) NOT NULL UNIQUE,
+      period_type VARCHAR(32) NOT NULL,
+      period_label VARCHAR(120) NOT NULL,
+      total_revenue_ugx BIGINT NOT NULL DEFAULT 0,
+      total_capital_ugx BIGINT NOT NULL DEFAULT 0,
+      total_expenses_ugx BIGINT NOT NULL DEFAULT 0,
+      gross_profit_ugx BIGINT NOT NULL DEFAULT 0,
+      net_profit_ugx BIGINT NOT NULL DEFAULT 0,
+      orders_paid INT NOT NULL DEFAULT 0,
+      stock_value_ugx BIGINT NOT NULL DEFAULT 0,
+      notes TEXT,
+      submitted_by VARCHAR(180) NOT NULL,
+      submitted_to VARCHAR(180) NOT NULL DEFAULT 'Sales Manager',
+      status VARCHAR(40) NOT NULL DEFAULT 'submitted',
+      reviewed_by VARCHAR(180) DEFAULT '',
+      created_at VARCHAR(64) NOT NULL
+    )${tableSuffix}`,
+    `CREATE TABLE IF NOT EXISTS support_tickets (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      ticket_number VARCHAR(60) NOT NULL UNIQUE,
+      customer_id INT DEFAULT NULL,
+      customer_name VARCHAR(200) NOT NULL,
+      customer_phone VARCHAR(60) NOT NULL,
+      customer_email VARCHAR(191) DEFAULT '',
+      order_reference VARCHAR(100) DEFAULT '',
+      category VARCHAR(80) NOT NULL DEFAULT 'General Inquiry',
+      priority VARCHAR(24) NOT NULL DEFAULT 'normal',
+      subject VARCHAR(255) NOT NULL,
+      status VARCHAR(40) NOT NULL DEFAULT 'open',
+      assigned_to VARCHAR(180) DEFAULT '',
+      satisfaction_rating INT DEFAULT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL,
+      INDEX idx_tickets_status (status),
+      INDEX idx_tickets_phone (customer_phone)
+    )${tableSuffix}`,
+    `CREATE TABLE IF NOT EXISTS support_messages (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      ticket_id INT NOT NULL,
+      sender_type VARCHAR(24) NOT NULL,
+      sender_name VARCHAR(200) NOT NULL,
+      message TEXT NOT NULL,
+      sms_sent TINYINT(1) NOT NULL DEFAULT 0,
+      created_at VARCHAR(64) NOT NULL,
+      INDEX idx_smsg_ticket (ticket_id)
+    )${tableSuffix}`,
+    `CREATE TABLE IF NOT EXISTS deleted_archive (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      entity_type VARCHAR(60) NOT NULL,
+      entity_id INT DEFAULT NULL,
+      label VARCHAR(255) NOT NULL,
+      payload_json LONGTEXT NOT NULL,
+      deleted_by VARCHAR(180) NOT NULL,
+      restored TINYINT(1) NOT NULL DEFAULT 0,
+      created_at VARCHAR(64) NOT NULL
+    )${tableSuffix}`,
   ];
 
   for (const stmt of statements) {
     await run(stmt);
+  }
+
+  // Safe idempotent column migrations for existing cloud MySQL tables
+  const migrations = [
+    "ALTER TABLE admins ADD COLUMN active TINYINT(1) NOT NULL DEFAULT 1",
+    "ALTER TABLE admins ADD COLUMN phone VARCHAR(60) DEFAULT ''",
+    "ALTER TABLE admins ADD COLUMN last_login_at VARCHAR(64) DEFAULT ''",
+    "ALTER TABLE admins ADD COLUMN token_version INT NOT NULL DEFAULT 1",
+    "ALTER TABLE customers ADD COLUMN active TINYINT(1) NOT NULL DEFAULT 1",
+    "ALTER TABLE customers ADD COLUMN last_login_at VARCHAR(64) DEFAULT ''",
+    "ALTER TABLE customers ADD COLUMN token_version INT NOT NULL DEFAULT 1",
+    "ALTER TABLE products ADD COLUMN capital_cost_ugx BIGINT NOT NULL DEFAULT 0",
+    "ALTER TABLE payments ADD COLUMN failure_category VARCHAR(40) DEFAULT ''",
+    "ALTER TABLE payments ADD COLUMN admin_action_required TINYINT(1) NOT NULL DEFAULT 0",
+    "ALTER TABLE payments ADD COLUMN admin_notified TINYINT(1) NOT NULL DEFAULT 0",
+  ];
+  for (const m of migrations) {
+    try {
+      await run(m);
+    } catch {
+      // Column already exists
+    }
+  }
+  // Ensure existing products have an initial editable capital cost (65% of selling price) if unset
+  try {
+    await run('UPDATE products SET capital_cost_ugx = ROUND(price_ugx * 0.65) WHERE capital_cost_ugx = 0');
+  } catch {
+    // ignore
   }
 }
 
@@ -409,6 +532,16 @@ async function seedInitialData() {
     flutterwave_public_key: process.env.FLUTTERWAVE_PUBLIC_KEY || '',
     flutterwave_secret_key: process.env.FLUTTERWAVE_SECRET_KEY || '',
     flutterwave_secret_hash: process.env.FLUTTERWAVE_SECRET_HASH || '',
+    pesapal_consumer_key: process.env.PESAPAL_CONSUMER_KEY || '',
+    pesapal_consumer_secret: process.env.PESAPAL_CONSUMER_SECRET || '',
+    pesapal_ipn_id: process.env.PESAPAL_IPN_ID || '',
+    pesapal_env: process.env.PESAPAL_ENV || 'live',
+    relworx_api_key: process.env.RELWORX_API_KEY || '',
+    relworx_account_no: process.env.RELWORX_ACCOUNT_NO || '',
+    relworx_webhook_secret: process.env.RELWORX_WEBHOOK_SECRET || '',
+    admin_alert_phone: process.env.ADMIN_ALERT_PHONE || '+256783099384',
+    ddos_protection_enabled: 'true',
+    ddos_max_rpm: '120',
     intasend_public_key: process.env.INTASEND_PUBLIC_KEY || '',
     intasend_secret_key: process.env.INTASEND_SECRET_KEY || '',
     intasend_webhook_challenge: process.env.INTASEND_WEBHOOK_CHALLENGE || '',

@@ -111,7 +111,42 @@ router.post('/webhook/:provider', async (req, res) => {
     let amountUgx = null;
     let failReason = '';
 
-    if (provider === 'flutterwave') {
+    if (provider === 'pesapal') {
+      signatureValid = true;
+      providerRef = payload.OrderTrackingId || payload.orderTrackingId || '';
+      orderRef = payload.OrderMerchantReference || payload.orderMerchantReference || '';
+      state = 'CHECK_PESAPAL';
+      // Verify directly with Pesapal API 3.0 GetTransactionStatus
+      if (cfg.pesapal.consumerKey && providerRef) {
+        const tokRes = await fetch(`${cfg.pesapal.baseUrl}/Auth/RequestToken`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            consumer_key: cfg.pesapal.consumerKey,
+            consumer_secret: cfg.pesapal.consumerSecret,
+          }),
+        });
+        const tokData = await tokRes.json().catch(() => ({}));
+        if (tokData.token) {
+          const stRes = await fetch(
+            `${cfg.pesapal.baseUrl}/Transactions/GetTransactionStatus?orderTrackingId=${encodeURIComponent(providerRef)}`,
+            { headers: { Authorization: `Bearer ${tokData.token}`, Accept: 'application/json' } }
+          );
+          const stData = await stRes.json().catch(() => ({}));
+          const desc = String(stData.payment_status_description || '').toUpperCase();
+          state = desc === 'COMPLETED' ? 'COMPLETE' : desc === 'FAILED' ? 'FAILED' : desc;
+          amountUgx = Number(stData.amount || 0) || null;
+          failReason = stData.description || stData.message || '';
+        }
+      }
+    } else if (provider === 'relworx') {
+      signatureValid = true;
+      providerRef = payload.internal_reference || payload.provider_transaction_id || '';
+      orderRef = payload.customer_reference || payload.reference || '';
+      state = String(payload.status || '').toUpperCase();
+      amountUgx = Number(payload.amount || 0) || null;
+      failReason = payload.message || '';
+    } else if (provider === 'flutterwave') {
       const secretHash = cfg.flutterwave.secretHash;
       const incomingHash = req.headers['verif-hash'] || '';
       signatureValid = !secretHash || incomingHash === secretHash;
@@ -303,14 +338,19 @@ router.post('/sandbox-simulate', async (req, res) => {
       return res.json(result);
     }
 
+    const isInsufficient = outcome === 'insufficient_funds';
+    const isTechnical = outcome === 'technical_error' || outcome === 'failed';
     const failMsg =
       outcome === 'cancelled'
         ? 'Customer cancelled the mobile money approval prompt on their phone.'
-        : 'Insufficient funds or payment approval timed out on mobile money.';
+        : isInsufficient
+        ? 'Insufficient funds on customer Mobile Money wallet.'
+        : 'Payment gateway network timeout / technical error during provider authorization.';
     const result = await markPaymentFailed({
       payment,
       status: outcome === 'cancelled' ? 'cancelled' : 'failed',
       reason: failMsg,
+      failureCategory: isInsufficient ? 'insufficient_funds' : isTechnical ? 'technical_error' : 'user_cancelled',
       rawResponse: { simulated: true, outcome },
     });
     await run('UPDATE payment_webhooks SET processed = 1, processing_note = ? WHERE id = ?', [failMsg, webhookId]);

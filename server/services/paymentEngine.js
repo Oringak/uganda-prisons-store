@@ -55,8 +55,18 @@ async function getGatewayConfig() {
   const mtnApiKey = s.mtn_momo_api_key || process.env.MTN_MOMO_API_KEY || '';
   const mtnTargetEnv = s.mtn_momo_target_env || process.env.MTN_MOMO_TARGET_ENV || 'sandbox';
   const bankWebhookSecret = s.bank_webhook_secret || process.env.BANK_WEBHOOK_SECRET || '';
+  const pesapalKey = s.pesapal_consumer_key || process.env.PESAPAL_CONSUMER_KEY || '';
+  const pesapalSecret = s.pesapal_consumer_secret || process.env.PESAPAL_CONSUMER_SECRET || '';
+  const pesapalIpnId = s.pesapal_ipn_id || process.env.PESAPAL_IPN_ID || '';
+  const pesapalEnv = (s.pesapal_env || process.env.PESAPAL_ENV || 'live').toLowerCase();
+  const relworxKey = s.relworx_api_key || process.env.RELWORX_API_KEY || '';
+  const relworxAccount = s.relworx_account_no || process.env.RELWORX_ACCOUNT_NO || '';
+  const relworxSecret = s.relworx_webhook_secret || process.env.RELWORX_WEBHOOK_SECRET || '';
+  const adminAlertPhone = s.admin_alert_phone || process.env.ADMIN_ALERT_PHONE || '+256783099384';
 
   let liveReady = false;
+  if (provider === 'pesapal' && pesapalKey && pesapalSecret) liveReady = true;
+  if (provider === 'relworx' && relworxKey && relworxAccount) liveReady = true;
   if (provider === 'flutterwave' && flwSecret) liveReady = true;
   if (provider === 'intasend' && intasendSecret) liveReady = true;
   if (provider === 'rukapay' && rukapayKey && rukapaySecret) liveReady = true;
@@ -69,6 +79,19 @@ async function getGatewayConfig() {
     mode: effectiveMode,
     requestedMode: mode,
     liveReady,
+    adminAlertPhone,
+    pesapal: {
+      consumerKey: pesapalKey,
+      consumerSecret: pesapalSecret,
+      ipnId: pesapalIpnId,
+      baseUrl: pesapalEnv === 'sandbox' ? 'https://cybqa.pesapal.com/pesapalv3/api' : 'https://pay.pesapal.com/v3/api',
+    },
+    relworx: {
+      apiKey: relworxKey,
+      accountNo: relworxAccount,
+      webhookSecret: relworxSecret,
+      baseUrl: 'https://payments.relworx.com/api',
+    },
     flutterwave: {
       publicKey: flwPublic,
       secretKey: flwSecret,
@@ -252,7 +275,94 @@ async function initiatePayment({ order, paymentMethod, payerPhone = '', idempote
     instructions = 'Pay in cash or mobile money upon verified delivery or collection at your selected Uganda Prisons Service unit.';
   } else if (channel === 'card') {
     // Visa / Mastercard via Flutterwave Hosted Checkout (PCI-DSS compliant — we never handle card numbers)
-    if (cfg.mode === 'live' && cfg.provider === 'flutterwave' && cfg.flutterwave.secretKey) {
+    if (cfg.mode === 'live' && cfg.provider === 'relworx' && cfg.relworx.apiKey) {
+      // Real Relworx Uganda Instant Mobile Money Prompt (MTN MoMo & Airtel Money UGX)
+      const resp = await fetch(`${cfg.relworx.baseUrl}/mobile-money/request-payment`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/vnd.relworx.v2',
+          Authorization: `Bearer ${cfg.relworx.apiKey}`,
+        },
+        body: JSON.stringify({
+          account_no: cfg.relworx.accountNo,
+          reference: idemKey,
+          msisdn: `+${phone}`,
+          currency: 'UGX',
+          amount: amountUgx,
+          description: `UPS Market Order ${order.reference_code}`,
+        }),
+      });
+      rawResp = await resp.json().catch(() => ({}));
+      if (!resp.ok || rawResp.success === false) {
+        throw new Error(rawResp?.message || `Relworx Uganda Mobile Money prompt failed (${resp.status})`);
+      }
+      providerRef = rawResp?.internal_reference || rawResp?.reference || idemKey;
+      gatewayProvider = 'relworx';
+      instructions = `Instant Mobile Money prompt sent to +${phone} via Relworx Uganda. Enter your Mobile Money PIN on your phone to complete payment and generate your official PDF receipt.`;
+    } else if (cfg.mode === 'live' && cfg.provider === 'pesapal' && cfg.pesapal.consumerKey) {
+      // Real Pesapal Uganda API 3.0 (MTN MoMo, Airtel Money, Visa & Mastercard)
+      const tokRes = await fetch(`${cfg.pesapal.baseUrl}/Auth/RequestToken`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          consumer_key: cfg.pesapal.consumerKey,
+          consumer_secret: cfg.pesapal.consumerSecret,
+        }),
+      });
+      const tokData = await tokRes.json().catch(() => ({}));
+      if (!tokRes.ok || !tokData.token) {
+        throw new Error('Could not authenticate with Pesapal Uganda API 3.0. Verify Consumer Key & Secret.');
+      }
+      let ipnId = cfg.pesapal.ipnId;
+      if (!ipnId) {
+        const ipnRes = await fetch(`${cfg.pesapal.baseUrl}/URLSetup/RegisterIPN`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: `Bearer ${tokData.token}`,
+          },
+          body: JSON.stringify({
+            url: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/pesapal',
+            ipn_notification_type: 'POST',
+          }),
+        });
+        const ipnData = await ipnRes.json().catch(() => ({}));
+        ipnId = ipnData.ipn_id || '';
+      }
+      const ordRes = await fetch(`${cfg.pesapal.baseUrl}/Transactions/SubmitOrderRequest`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${tokData.token}`,
+        },
+        body: JSON.stringify({
+          id: idemKey,
+          currency: 'UGX',
+          amount: amountUgx,
+          description: `UPS Market Order ${order.reference_code}`,
+          callback_url: 'https://uganda-prisons-store.netlify.app/',
+          notification_id: ipnId,
+          billing_address: {
+            email_address: order.customer_email || 'sales@prisons.go.ug',
+            phone_number: `+${phone}`,
+            country_code: 'UG',
+            first_name: String(order.customer_name || 'Customer').split(' ')[0],
+            last_name: String(order.customer_name || 'UPS').split(' ').slice(1).join(' ') || 'Customer',
+          },
+        }),
+      });
+      rawResp = await ordRes.json().catch(() => ({}));
+      if (!ordRes.ok || !rawResp.redirect_url) {
+        throw new Error(rawResp?.error?.message || `Pesapal Uganda checkout request failed (${ordRes.status})`);
+      }
+      providerRef = rawResp.order_tracking_id || idemKey;
+      checkoutUrl = rawResp.redirect_url;
+      gatewayProvider = 'pesapal';
+      instructions = 'Open the secure Pesapal Uganda checkout below to approve with MTN MoMo, Airtel Money, or Card. Your official PDF receipt will verify automatically once confirmed.';
+    } else if (cfg.mode === 'live' && cfg.provider === 'flutterwave' && cfg.flutterwave.secretKey) {
       const resp = await fetch(`${cfg.flutterwave.baseUrl}/payments`, {
         method: 'POST',
         headers: {
@@ -298,7 +408,94 @@ async function initiatePayment({ order, paymentMethod, payerPhone = '', idempote
       throw new Error('Please enter a valid Uganda mobile money phone number (e.g. 0772123456 or 0701123456).');
     }
 
-    if (cfg.mode === 'live' && cfg.provider === 'flutterwave' && cfg.flutterwave.secretKey) {
+    if (cfg.mode === 'live' && cfg.provider === 'relworx' && cfg.relworx.apiKey) {
+      // Real Relworx Uganda Instant Mobile Money Prompt (MTN MoMo & Airtel Money UGX)
+      const resp = await fetch(`${cfg.relworx.baseUrl}/mobile-money/request-payment`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/vnd.relworx.v2',
+          Authorization: `Bearer ${cfg.relworx.apiKey}`,
+        },
+        body: JSON.stringify({
+          account_no: cfg.relworx.accountNo,
+          reference: idemKey,
+          msisdn: `+${phone}`,
+          currency: 'UGX',
+          amount: amountUgx,
+          description: `UPS Market Order ${order.reference_code}`,
+        }),
+      });
+      rawResp = await resp.json().catch(() => ({}));
+      if (!resp.ok || rawResp.success === false) {
+        throw new Error(rawResp?.message || `Relworx Uganda Mobile Money prompt failed (${resp.status})`);
+      }
+      providerRef = rawResp?.internal_reference || rawResp?.reference || idemKey;
+      gatewayProvider = 'relworx';
+      instructions = `Instant Mobile Money prompt sent to +${phone} via Relworx Uganda. Enter your Mobile Money PIN on your phone to complete payment and generate your official PDF receipt.`;
+    } else if (cfg.mode === 'live' && cfg.provider === 'pesapal' && cfg.pesapal.consumerKey) {
+      // Real Pesapal Uganda API 3.0 (MTN MoMo, Airtel Money, Visa & Mastercard)
+      const tokRes = await fetch(`${cfg.pesapal.baseUrl}/Auth/RequestToken`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          consumer_key: cfg.pesapal.consumerKey,
+          consumer_secret: cfg.pesapal.consumerSecret,
+        }),
+      });
+      const tokData = await tokRes.json().catch(() => ({}));
+      if (!tokRes.ok || !tokData.token) {
+        throw new Error('Could not authenticate with Pesapal Uganda API 3.0. Verify Consumer Key & Secret.');
+      }
+      let ipnId = cfg.pesapal.ipnId;
+      if (!ipnId) {
+        const ipnRes = await fetch(`${cfg.pesapal.baseUrl}/URLSetup/RegisterIPN`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: `Bearer ${tokData.token}`,
+          },
+          body: JSON.stringify({
+            url: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/pesapal',
+            ipn_notification_type: 'POST',
+          }),
+        });
+        const ipnData = await ipnRes.json().catch(() => ({}));
+        ipnId = ipnData.ipn_id || '';
+      }
+      const ordRes = await fetch(`${cfg.pesapal.baseUrl}/Transactions/SubmitOrderRequest`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${tokData.token}`,
+        },
+        body: JSON.stringify({
+          id: idemKey,
+          currency: 'UGX',
+          amount: amountUgx,
+          description: `UPS Market Order ${order.reference_code}`,
+          callback_url: 'https://uganda-prisons-store.netlify.app/',
+          notification_id: ipnId,
+          billing_address: {
+            email_address: order.customer_email || 'sales@prisons.go.ug',
+            phone_number: `+${phone}`,
+            country_code: 'UG',
+            first_name: String(order.customer_name || 'Customer').split(' ')[0],
+            last_name: String(order.customer_name || 'UPS').split(' ').slice(1).join(' ') || 'Customer',
+          },
+        }),
+      });
+      rawResp = await ordRes.json().catch(() => ({}));
+      if (!ordRes.ok || !rawResp.redirect_url) {
+        throw new Error(rawResp?.error?.message || `Pesapal Uganda checkout request failed (${ordRes.status})`);
+      }
+      providerRef = rawResp.order_tracking_id || idemKey;
+      checkoutUrl = rawResp.redirect_url;
+      gatewayProvider = 'pesapal';
+      instructions = 'Open the secure Pesapal Uganda checkout below to approve with MTN MoMo, Airtel Money, or Card. Your official PDF receipt will verify automatically once confirmed.';
+    } else if (cfg.mode === 'live' && cfg.provider === 'flutterwave' && cfg.flutterwave.secretKey) {
       // Real Flutterwave Uganda Mobile Money Collection Push (MTN & Airtel)
       const localPhone = phone.startsWith('256') ? '0' + phone.slice(3) : phone;
       const resp = await fetch(`${cfg.flutterwave.baseUrl}/charges?type=mobile_money_uganda`, {
@@ -609,6 +806,12 @@ async function verifyAndCompletePayment({
 
   // 5. Generate Official Verified Receipt (ONLY after payment verified!)
   const receiptNumber = await generateReceiptNumber();
+  const receiptPdfUrl = `/api/payments/receipt/${encodeURIComponent(receiptNumber)}/pdf`;
+  // Automatically attach verified official PDF receipt copy to Admin Order record!
+  await run(
+    `UPDATE orders SET payment_proof_url = CASE WHEN payment_proof_url = '' OR payment_proof_url IS NULL THEN ? ELSE payment_proof_url END WHERE id = ?`,
+    [receiptPdfUrl, targetOrder.id]
+  );
   const deliverySummary =
     targetOrder.delivery_type === 'bulk_free_delivery'
       ? `Free Bulk Door Delivery — ${targetOrder.delivery_address} (${targetOrder.district})`
@@ -691,23 +894,39 @@ async function verifyAndCompletePayment({
   };
 }
 
-async function markPaymentFailed({ payment, status = 'failed', reason = 'Payment was not approved or failed.', rawResponse = {} }) {
+function classifyPaymentFailure(reason, explicitCategory = '') {
+  if (['insufficient_funds', 'technical_error', 'user_cancelled'].includes(explicitCategory)) {
+    return explicitCategory;
+  }
+  const r = String(reason || '').toLowerCase();
+  if (/insufficient|low balance|not enough|balance|funds/.test(r)) return 'insufficient_funds';
+  if (/cancel|declined|aborted|rejected by user/.test(r)) return 'user_cancelled';
+  return 'technical_error';
+}
+
+async function markPaymentFailed({
+  payment,
+  status = 'failed',
+  reason = 'Payment was not approved or failed.',
+  failureCategory = '',
+  rawResponse = {},
+}) {
   const now = new Date().toISOString();
   const normalized = status === 'cancelled' ? 'cancelled' : 'failed';
+  const category = classifyPaymentFailure(reason, normalized === 'cancelled' ? 'user_cancelled' : failureCategory);
+  const adminActionRequired = category === 'technical_error' ? 1 : 0;
 
   if (payment.status === 'paid') {
     return { ok: false, message: 'Cannot fail a payment that is already paid.' };
   }
 
-  await run(`UPDATE payments SET status = ?, failure_reason = ?, updated_at = ? WHERE id = ?`, [
-    normalized,
-    reason,
-    now,
-    payment.id,
-  ]);
+  await run(
+    `UPDATE payments SET status = ?, failure_reason = ?, failure_category = ?, admin_action_required = ?, admin_notified = ?, updated_at = ? WHERE id = ?`,
+    [normalized, reason, category, adminActionRequired, adminActionRequired, now, payment.id]
+  );
 
   await run(`UPDATE orders SET payment_status = 'rejected', admin_notes = ?, updated_at = ? WHERE id = ?`, [
-    reason,
+    `[${category.toUpperCase()}] ${reason}`,
     now,
     payment.order_id,
   ]);
@@ -721,8 +940,8 @@ async function markPaymentFailed({ payment, status = 'failed', reason = 'Payment
         payment.order_id,
         payment.gateway_provider,
         `${payment.provider_ref || payment.id}:${normalized.toUpperCase()}:${Date.now()}`,
-        normalized.toUpperCase(),
-        JSON.stringify(rawResponse),
+        `${normalized.toUpperCase()}:${category.toUpperCase()}`,
+        JSON.stringify({ ...rawResponse, failure_category: category, admin_action_required: Boolean(adminActionRequired) }),
         now,
       ]
     );
@@ -731,17 +950,60 @@ async function markPaymentFailed({ payment, status = 'failed', reason = 'Payment
   }
 
   const order = await get('SELECT * FROM orders WHERE id = ?', [payment.order_id]);
+  let customerSms = null;
+  let adminSms = null;
+
   if (order) {
-    await sendYoolaSms({
+    // 1. ALWAYS notify the customer via Yoola SMS about the unsuccessful payment
+    const friendlyMsg =
+      category === 'insufficient_funds'
+        ? `UPS Market (${order.reference_code}): Your ${order.payment_method} payment of UGX ${Number(order.total_ugx).toLocaleString('en-UG')} was unsuccessful due to insufficient balance. Top up and retry anytime in the app.`
+        : category === 'user_cancelled'
+        ? `UPS Market (${order.reference_code}): Payment was cancelled before PIN confirmation. Your order is saved—you can retry payment anytime.`
+        : `UPS Market (${order.reference_code}): Your payment failed due to a technical/network issue (${reason}). Our Admin team has been alerted to assist you with an alternative payment option.`;
+
+    customerSms = await sendYoolaSms({
       phone: order.customer_phone,
-      message: `UPS Market (${order.reference_code}): Payment ${normalized}. ${reason} You can retry payment anytime in the app.`,
-      eventType: 'payment_failed',
+      message: friendlyMsg,
+      eventType: `payment_failed_${category}`,
       referenceCode: order.reference_code,
-    }).catch(() => {});
+    }).catch((e) => ({ ok: false, error: e.message }));
+
+    // 2. If TECHNICAL FAILURE: notify Admin immediately (in-app alert + Admin SMS) so Admin can offer another payment option!
+    // If INSUFFICIENT FUNDS: Admin ignores (admin_action_required = 0).
+    if (adminActionRequired === 1) {
+      const cfg = await getGatewayConfig();
+      await run(
+        `INSERT INTO security_events (event_type, severity, ip_address, path, user_identifier, details, created_at)
+         VALUES ('PAYMENT_TECHNICAL_FAILURE', 'high', '', '/api/payments', ?, ?, ?)`,
+        [
+          order.customer_phone,
+          `ACTION REQUIRED — Order ${order.reference_code} (${order.customer_name}, ${order.customer_phone}, UGX ${Number(order.total_ugx).toLocaleString('en-UG')}) failed due to TECHNICAL ISSUE: ${reason}. Contact customer with alternative payment option.`,
+          now,
+        ]
+      ).catch(() => {});
+
+      if (cfg.adminAlertPhone) {
+        adminSms = await sendYoolaSms({
+          phone: cfg.adminAlertPhone,
+          message: `UPS ADMIN ALERT: Technical payment failure on ${order.reference_code} (${order.customer_name}, ${order.customer_phone}, UGX ${Number(order.total_ugx).toLocaleString('en-UG')}). Reason: ${reason}. Please offer alternative payment.`,
+          eventType: 'admin_payment_tech_alert',
+          referenceCode: order.reference_code,
+        }).catch((e) => ({ ok: false, error: e.message }));
+      }
+    }
   }
 
   const updatedPayment = await get('SELECT * FROM payments WHERE id = ?', [payment.id]);
-  return { ok: true, payment: updatedPayment, order };
+  return {
+    ok: true,
+    payment: updatedPayment,
+    order,
+    failureCategory: category,
+    adminActionRequired: Boolean(adminActionRequired),
+    customerSms,
+    adminSms,
+  };
 }
 
 async function processRefund({ orderId, amountUgx, reason, adminName }) {

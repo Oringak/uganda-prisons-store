@@ -9,6 +9,9 @@ const publicRoutes = require('./routes/public');
 const adminRoutes = require('./routes/admin');
 const customerRoutes = require('./routes/customer');
 const paymentRoutes = require('./routes/payments');
+const securityRoutes = require('./routes/security');
+const { publicSupportRouter, adminSupportRouter } = require('./routes/support');
+const { securityShieldMiddleware } = require('./middleware/securityShield');
 const { UPLOADS_ROOT } = require('./services/storage');
 
 const app = express();
@@ -24,6 +27,7 @@ app.use(
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(securityShieldMiddleware);
 
 // Static uploads & public assets
 app.use('/uploads', express.static(UPLOADS_ROOT));
@@ -32,7 +36,10 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 // API routes
 app.use('/api', publicRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/support', publicSupportRouter);
 app.use('/api/customer', customerRoutes);
+app.use('/api/admin/support', adminSupportRouter);
+app.use('/api/admin', securityRoutes);
 app.use('/api/admin', adminRoutes);
 
 // Serve built React frontend in production (and locally after vite build)

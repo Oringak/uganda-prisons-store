@@ -11,7 +11,14 @@ const {
   isPostgres,
   getDbLabel,
 } = require('../db');
-const { signAdminToken, requireAdmin } = require('../middleware/auth');
+const {
+  signAdminToken,
+  requireAdmin,
+  requireRoles,
+  createTrackedSession,
+  getClientIp,
+} = require('../middleware/auth');
+const { logSecurityEvent, scanUploadedFile } = require('../middleware/securityShield');
 const { uploadMediaFile, getStorageStatus } = require('../services/storage');
 const {
   getYoolaConfig,
@@ -58,16 +65,37 @@ router.post('/login', async (req, res) => {
     }
     const admin = await get('SELECT * FROM admins WHERE LOWER(email) = LOWER(?)', [email.trim()]);
     if (!admin) {
+      await logSecurityEvent({
+        eventType: 'FAILED_ADMIN_LOGIN',
+        severity: 'medium',
+        ip: getClientIp(req),
+        path: '/api/admin/login',
+        userIdentifier: email.trim(),
+        details: `Failed login attempt with unknown admin email "${email.trim()}"`,
+      });
       return res.status(401).json({ error: 'Invalid admin email or password.' });
+    }
+    if (Number(admin.active ?? 1) === 0) {
+      return res.status(403).json({ error: 'This admin account has been suspended. Contact Super Administrator.' });
     }
     const ok = await bcrypt.compare(password, admin.password_hash);
     if (!ok) {
+      await logSecurityEvent({
+        eventType: 'FAILED_ADMIN_LOGIN',
+        severity: 'high',
+        ip: getClientIp(req),
+        path: '/api/admin/login',
+        userIdentifier: admin.email,
+        details: `Incorrect password entered for admin "${admin.email}"`,
+      });
       return res.status(401).json({ error: 'Invalid admin email or password.' });
     }
-    const token = signAdminToken(admin);
+    await run('UPDATE admins SET last_login_at = ? WHERE id = ?', [new Date().toISOString(), admin.id]).catch(() => {});
+    const sid = await createTrackedSession({ userType: 'admin', user: admin, req });
+    const token = signAdminToken(admin, sid);
     res.json({
       token,
-      admin: { id: admin.id, name: admin.name, email: admin.email, role: admin.role },
+      admin: { id: admin.id, name: admin.name, email: admin.email, role: admin.role || 'super_admin' },
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -223,7 +251,7 @@ router.get('/products', async (req, res) => {
   }
 });
 
-router.post('/products', upload.single('image'), async (req, res) => {
+router.post('/products', requireRoles('media_admin'), upload.single('image'), async (req, res) => {
   try {
     const {
       sku,
@@ -232,6 +260,7 @@ router.post('/products', upload.single('image'), async (req, res) => {
       description,
       specifications = '',
       price_ugx,
+      capital_cost_ugx,
       unit_label = 'Unit',
       stock_qty = 10,
       bulk_min_qty = 5,
@@ -246,6 +275,18 @@ router.post('/products', upload.single('image'), async (req, res) => {
 
     let finalImageUrl = image_url.trim() || '/images/products/wooden-bed.jpg';
     if (req.file) {
+      const scan = scanUploadedFile(req.file);
+      if (!scan.safe) {
+        await logSecurityEvent({
+          eventType: 'MALWARE_UPLOAD_BLOCKED',
+          severity: 'critical',
+          ip: getClientIp(req),
+          path: '/api/admin/products',
+          userIdentifier: req.admin.email,
+          details: scan.threat,
+        });
+        return res.status(400).json({ error: `Security Blocked Upload: ${scan.threat}` });
+      }
       const up = await uploadMediaFile(req.file, 'products');
       finalImageUrl = up.url;
     }
@@ -254,17 +295,20 @@ router.post('/products', upload.single('image'), async (req, res) => {
       (sku && sku.trim()) ||
       `UPS-${category.slice(0, 3).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
     const now = new Date().toISOString();
+    const sellPrice = parseInt(price_ugx, 10);
+    const capCost = capital_cost_ugx !== undefined && capital_cost_ugx !== '' ? parseInt(capital_cost_ugx, 10) : Math.round(sellPrice * 0.65);
 
     const id = await insertAndGetId(
-      `INSERT INTO products (sku, name, category, description, specifications, price_ugx, unit_label, stock_qty, bulk_min_qty, image_url, featured, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO products (sku, name, category, description, specifications, price_ugx, capital_cost_ugx, unit_label, stock_qty, bulk_min_qty, image_url, featured, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         generatedSku,
         name.trim(),
         category.trim(),
         (description || '').trim(),
         specifications.trim(),
-        parseInt(price_ugx, 10),
+        sellPrice,
+        capCost,
         unit_label.trim(),
         parseInt(stock_qty, 10) || 0,
         parseInt(bulk_min_qty, 10) || 5,
@@ -283,7 +327,7 @@ router.post('/products', upload.single('image'), async (req, res) => {
   }
 });
 
-router.put('/products/:id', upload.single('image'), async (req, res) => {
+router.put('/products/:id', requireRoles('media_admin'), upload.single('image'), async (req, res) => {
   try {
     const existing = await get('SELECT * FROM products WHERE id = ?', [Number(req.params.id)]);
     if (!existing) return res.status(404).json({ error: 'Product not found' });
@@ -295,6 +339,7 @@ router.put('/products/:id', upload.single('image'), async (req, res) => {
       description = existing.description,
       specifications = existing.specifications,
       price_ugx = existing.price_ugx,
+      capital_cost_ugx = existing.capital_cost_ugx,
       unit_label = existing.unit_label,
       stock_qty = existing.stock_qty,
       bulk_min_qty = existing.bulk_min_qty,
@@ -305,6 +350,8 @@ router.put('/products/:id', upload.single('image'), async (req, res) => {
 
     let finalImageUrl = image_url || existing.image_url;
     if (req.file) {
+      const scan = scanUploadedFile(req.file);
+      if (!scan.safe) return res.status(400).json({ error: `Security Blocked Upload: ${scan.threat}` });
       const up = await uploadMediaFile(req.file, 'products');
       finalImageUrl = up.url;
     }
@@ -312,7 +359,7 @@ router.put('/products/:id', upload.single('image'), async (req, res) => {
     const now = new Date().toISOString();
     await run(
       `UPDATE products
-       SET sku=?, name=?, category=?, description=?, specifications=?, price_ugx=?, unit_label=?, stock_qty=?, bulk_min_qty=?, image_url=?, featured=?, active=?, updated_at=?
+       SET sku=?, name=?, category=?, description=?, specifications=?, price_ugx=?, capital_cost_ugx=?, unit_label=?, stock_qty=?, bulk_min_qty=?, image_url=?, featured=?, active=?, updated_at=?
        WHERE id=?`,
       [
         sku.trim(),
@@ -321,6 +368,7 @@ router.put('/products/:id', upload.single('image'), async (req, res) => {
         description.trim(),
         specifications.trim(),
         parseInt(price_ugx, 10),
+        parseInt(capital_cost_ugx, 10) || 0,
         unit_label.trim(),
         parseInt(stock_qty, 10),
         parseInt(bulk_min_qty, 10),
@@ -339,10 +387,34 @@ router.put('/products/:id', upload.single('image'), async (req, res) => {
   }
 });
 
-router.delete('/products/:id', async (req, res) => {
+router.delete('/products/out-of-stock', requireRoles('media_admin'), async (req, res) => {
   try {
+    const oos = await query('SELECT * FROM products WHERE stock_qty <= 0');
+    const now = new Date().toISOString();
+    for (const p of oos) {
+      await run(
+        'INSERT INTO deleted_archive (entity_type, entity_id, label, payload_json, deleted_by, restored, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+        ['product', p.id, `${p.name} (Out of stock)`, JSON.stringify(p), req.admin.name, now]
+      ).catch(() => {});
+    }
+    const result = await run('DELETE FROM products WHERE stock_qty <= 0');
+    res.json({ deletedCount: result.changes, message: `Deleted ${result.changes} out-of-stock product(s) (archived for recovery).` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/products/:id', requireRoles('media_admin'), async (req, res) => {
+  try {
+    const prod = await get('SELECT * FROM products WHERE id = ?', [Number(req.params.id)]);
+    if (prod) {
+      await run(
+        'INSERT INTO deleted_archive (entity_type, entity_id, label, payload_json, deleted_by, restored, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+        ['product', prod.id, prod.name, JSON.stringify(prod), req.admin.name, new Date().toISOString()]
+      ).catch(() => {});
+    }
     await run('DELETE FROM products WHERE id = ?', [Number(req.params.id)]);
-    res.json({ message: 'Product deleted.' });
+    res.json({ message: 'Product deleted and archived for recovery.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -506,7 +578,7 @@ router.get('/adverts', async (req, res) => {
   }
 });
 
-router.post('/adverts', upload.single('media'), async (req, res) => {
+router.post('/adverts', requireRoles('media_admin'), upload.single('media'), async (req, res) => {
   try {
     const {
       title,
@@ -565,7 +637,7 @@ router.post('/adverts', upload.single('media'), async (req, res) => {
   }
 });
 
-router.put('/adverts/:id', upload.single('media'), async (req, res) => {
+router.put('/adverts/:id', requireRoles('media_admin'), upload.single('media'), async (req, res) => {
   try {
     const existing = await get('SELECT * FROM adverts WHERE id = ?', [Number(req.params.id)]);
     if (!existing) return res.status(404).json({ error: 'Advert not found' });
@@ -604,7 +676,7 @@ router.put('/adverts/:id', upload.single('media'), async (req, res) => {
   }
 });
 
-router.delete('/adverts/:id', async (req, res) => {
+router.delete('/adverts/:id', requireRoles('media_admin'), async (req, res) => {
   try {
     await run('DELETE FROM adverts WHERE id = ?', [Number(req.params.id)]);
     res.json({ message: 'Advert deleted.' });
@@ -623,7 +695,7 @@ router.get('/news', async (req, res) => {
   }
 });
 
-router.post('/news', upload.single('image'), async (req, res) => {
+router.post('/news', requireRoles('media_admin'), upload.single('image'), async (req, res) => {
   try {
     const {
       title,
@@ -669,7 +741,7 @@ router.post('/news', upload.single('image'), async (req, res) => {
   }
 });
 
-router.put('/news/:id', upload.single('image'), async (req, res) => {
+router.put('/news/:id', requireRoles('media_admin'), upload.single('image'), async (req, res) => {
   try {
     const existing = await get('SELECT * FROM news WHERE id = ?', [Number(req.params.id)]);
     if (!existing) return res.status(404).json({ error: 'News article not found' });
@@ -703,7 +775,7 @@ router.put('/news/:id', upload.single('image'), async (req, res) => {
   }
 });
 
-router.delete('/news/:id', async (req, res) => {
+router.delete('/news/:id', requireRoles('media_admin'), async (req, res) => {
   try {
     await run('DELETE FROM news WHERE id = ?', [Number(req.params.id)]);
     res.json({ message: 'News article deleted.' });
@@ -734,6 +806,12 @@ async function buildFinancialAnalytics({ period = 'daily', date = '', search = '
   } else if (period === 'monthly') {
     startDate = `${todayStr.slice(0, 7)}-01`;
     periodTitle = `Monthly (${todayStr.slice(0, 7)})`;
+  } else if (period === 'quarterly') {
+    const yr = now.getFullYear();
+    const q = Math.floor(now.getMonth() / 3);
+    const qStartMonth = String(q * 3 + 1).padStart(2, '0');
+    startDate = `${yr}-${qStartMonth}-01`;
+    periodTitle = `Quarterly (Q${q + 1} ${yr})`;
   } else if (period === 'annual') {
     startDate = `${todayStr.slice(0, 4)}-01-01`;
     periodTitle = `Annual (${todayStr.slice(0, 4)})`;
@@ -742,14 +820,116 @@ async function buildFinancialAnalytics({ period = 'daily', date = '', search = '
     periodTitle = 'All-Time Financial Overview';
   }
 
-  const [allOrders, allReceipts, allPayments, allRefunds, allWebhooks, dailyRows] = await Promise.all([
+  const [allOrders, allReceipts, allPayments, allRefunds, allWebhooks, dailyRows, allProducts, allLedgerTx, submittedReports] = await Promise.all([
     query('SELECT * FROM orders ORDER BY created_at DESC'),
     query('SELECT * FROM receipts ORDER BY issued_at DESC'),
     query('SELECT * FROM payments ORDER BY created_at DESC'),
     query('SELECT * FROM refunds ORDER BY created_at DESC'),
     query('SELECT * FROM payment_webhooks ORDER BY id DESC LIMIT 30'),
     query('SELECT * FROM daily_sales ORDER BY sale_date DESC LIMIT 30'),
+    query('SELECT * FROM products ORDER BY id ASC'),
+    query('SELECT * FROM transactions ORDER BY tx_date DESC, id DESC'),
+    query('SELECT * FROM financial_reports ORDER BY id DESC LIMIT 30'),
   ]);
+
+  const productCapitalById = new Map(allProducts.map((p) => [Number(p.id), Number(p.capital_cost_ugx || Math.round(Number(p.price_ugx || 0) * 0.65))]));
+  const productCapitalByName = new Map(allProducts.map((p) => [String(p.name || '').toLowerCase(), Number(p.capital_cost_ugx || Math.round(Number(p.price_ugx || 0) * 0.65))]));
+
+  function computeHorizonProfit(hStart, hEnd) {
+    const hIn = (iso) => {
+      const d = String(iso || '').slice(0, 10);
+      return d >= hStart && d <= hEnd;
+    };
+    const hReceipts = allReceipts.filter((r) => hIn(r.issued_at));
+    const revenue = hReceipts.reduce((s, r) => s + Number(r.amount_paid_ugx || 0), 0);
+    let capitalCost = 0;
+    for (const r of hReceipts) {
+      let items = [];
+      try { items = JSON.parse(r.items_json || '[]'); } catch { items = []; }
+      for (const it of items) {
+        const unitCap =
+          productCapitalById.get(Number(it.product_id)) ??
+          productCapitalByName.get(String(it.name || '').toLowerCase()) ??
+          Math.round(Number(it.price_ugx || 0) * 0.65);
+        capitalCost += unitCap * Number(it.quantity || 1);
+      }
+    }
+    const expenses = allLedgerTx
+      .filter((t) => t.tx_type === 'expense' && hIn(t.tx_date))
+      .reduce((s, t) => s + Number(t.amount_ugx || 0), 0);
+    const grossProfit = revenue - capitalCost;
+    const netProfit = grossProfit - expenses;
+    const marginPct = revenue > 0 ? Math.round((netProfit / revenue) * 1000) / 10 : 0;
+    return {
+      ordersPaid: hReceipts.length,
+      revenueUgx: revenue,
+      capitalCostUgx: capitalCost,
+      grossProfitUgx: grossProfit,
+      expensesUgx: expenses,
+      netProfitUgx: netProfit,
+      marginPct,
+    };
+  }
+
+  const weekAgo = new Date(todayStr);
+  weekAgo.setDate(weekAgo.getDate() - 6);
+  const qIdx = Math.floor(now.getMonth() / 3);
+  const qStart = `${now.getFullYear()}-${String(qIdx * 3 + 1).padStart(2, '0')}-01`;
+
+  const profitAnalysis = {
+    daily: computeHorizonProfit(todayStr, todayStr),
+    weekly: computeHorizonProfit(weekAgo.toISOString().slice(0, 10), todayStr),
+    monthly: computeHorizonProfit(`${todayStr.slice(0, 7)}-01`, todayStr),
+    quarterly: computeHorizonProfit(qStart, todayStr),
+    annual: computeHorizonProfit(`${todayStr.slice(0, 4)}-01-01`, todayStr),
+    selected: computeHorizonProfit(startDate, endDate),
+  };
+
+  // Stock Inventory & Capital Valuation
+  const stockList = allProducts.map((p) => {
+    const qty = Number(p.stock_qty || 0);
+    const price = Number(p.price_ugx || 0);
+    const cap = Number(p.capital_cost_ugx || Math.round(price * 0.65));
+    return {
+      id: p.id,
+      sku: p.sku,
+      name: p.name,
+      category: p.category,
+      stock_qty: qty,
+      price_ugx: price,
+      capital_cost_ugx: cap,
+      unit_profit_ugx: price - cap,
+      total_capital_value_ugx: cap * qty,
+      total_retail_value_ugx: price * qty,
+      expected_profit_ugx: (price - cap) * qty,
+    };
+  });
+  const stockValuation = {
+    totalProducts: stockList.length,
+    totalUnitsInStock: stockList.reduce((s, p) => s + p.stock_qty, 0),
+    outOfStockCount: stockList.filter((p) => p.stock_qty <= 0).length,
+    totalCapitalValueUgx: stockList.reduce((s, p) => s + p.total_capital_value_ugx, 0),
+    totalRetailValueUgx: stockList.reduce((s, p) => s + p.total_retail_value_ugx, 0),
+    totalExpectedProfitUgx: stockList.reduce((s, p) => s + p.expected_profit_ugx, 0),
+    items: stockList,
+  };
+
+  // Payment failures separated by Technical Action Required vs Insufficient Funds (Ignored)
+  const failedPaymentsList = allPayments
+    .filter((p) => p.status === 'failed' || p.status === 'cancelled')
+    .map((p) => ({
+      id: p.id,
+      order_id: p.order_id,
+      order_reference: p.order_reference,
+      payment_method: p.payment_method,
+      payer_phone: p.payer_phone,
+      amount_ugx: Number(p.amount_ugx || 0),
+      status: p.status,
+      failure_category: p.failure_category || 'technical_error',
+      failure_reason: p.failure_reason || 'Payment unsuccessful',
+      admin_action_required: Number(p.admin_action_required || 0) === 1,
+      created_at: p.created_at,
+    }));
 
   const inRange = (iso) => {
     const d = String(iso || '').slice(0, 10);
@@ -864,6 +1044,35 @@ async function buildFinancialAnalytics({ period = 'daily', date = '', search = '
     );
   }
 
+  // Purchased items list (all verified line items in selected period)
+  const purchasedItems = [];
+  for (const r of periodReceipts) {
+    let items = [];
+    try { items = JSON.parse(r.items_json || '[]'); } catch { items = []; }
+    for (const it of items) {
+      const unitCap =
+        productCapitalById.get(Number(it.product_id)) ??
+        productCapitalByName.get(String(it.name || '').toLowerCase()) ??
+        Math.round(Number(it.price_ugx || 0) * 0.65);
+      const qty = Number(it.quantity || 1);
+      const lineTotal = Number(it.line_total_ugx || Number(it.price_ugx || 0) * qty);
+      purchasedItems.push({
+        date: String(r.issued_at || '').slice(0, 10),
+        receipt_number: r.receipt_number,
+        order_reference: r.order_reference,
+        customer_name: r.customer_name,
+        product_name: it.name || 'UPS Product',
+        category: it.category || 'UPS',
+        quantity: qty,
+        unit_price_ugx: Number(it.price_ugx || 0),
+        unit_capital_ugx: unitCap,
+        line_total_ugx: lineTotal,
+        line_profit_ugx: lineTotal - unitCap * qty,
+        payment_method: r.payment_method,
+      });
+    }
+  }
+
   return {
     periodLabel: period,
     periodTitle,
@@ -884,7 +1093,17 @@ async function buildFinancialAnalytics({ period = 'daily', date = '', search = '
       cancelledOrders,
       totalRefunds,
       refundCount: periodRefunds.length,
+      totalCapitalCost: profitAnalysis.selected.capitalCostUgx,
+      grossProfit: profitAnalysis.selected.grossProfitUgx,
+      totalExpenses: profitAnalysis.selected.expensesUgx,
+      netProfit: profitAnalysis.selected.netProfitUgx,
+      profitMarginPct: profitAnalysis.selected.marginPct,
     },
+    profitAnalysis,
+    stockValuation,
+    purchasedItems,
+    failedPayments: failedPaymentsList,
+    submittedReports,
     byMethod,
     productPerformance,
     paymentLedger: ledgerRows,
@@ -895,7 +1114,7 @@ async function buildFinancialAnalytics({ period = 'daily', date = '', search = '
   };
 }
 
-router.get('/finance/analytics', async (req, res) => {
+router.get('/finance/analytics', requireRoles('financial_admin'), async (req, res) => {
   try {
     const data = await buildFinancialAnalytics(req.query || {});
     res.json(data);
@@ -904,7 +1123,7 @@ router.get('/finance/analytics', async (req, res) => {
   }
 });
 
-router.get('/finance/report.pdf', async (req, res) => {
+router.get('/finance/report.pdf', requireRoles('financial_admin'), async (req, res) => {
   try {
     const report = await buildFinancialAnalytics(req.query || {});
     const settings = await getSettingsMap();
@@ -914,7 +1133,7 @@ router.get('/finance/report.pdf', async (req, res) => {
   }
 });
 
-router.get('/finance/export.csv', async (req, res) => {
+router.get('/finance/export.csv', requireRoles('financial_admin'), async (req, res) => {
   try {
     const report = await buildFinancialAnalytics(req.query || {});
     const headers = [
@@ -957,8 +1176,74 @@ router.get('/finance/export.csv', async (req, res) => {
   }
 });
 
+// Submit Daily / Weekly / Monthly / Quarterly / Annual Financial Report to Sales Manager
+router.get('/finance/reports', requireRoles('financial_admin'), async (req, res) => {
+  try {
+    const reports = await query('SELECT * FROM financial_reports ORDER BY id DESC LIMIT 50');
+    res.json({ reports });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/finance/reports/submit', requireRoles('financial_admin'), async (req, res) => {
+  try {
+    const { period = 'daily', date = '', submitted_to = 'Sales Manager', notes = '' } = req.body || {};
+    const analytics = await buildFinancialAnalytics({ period, date });
+    const now = new Date().toISOString();
+    const reportCode = `FRPT-${period.slice(0, 3).toUpperCase()}-${now.slice(0, 10).replace(/-/g, '')}-${String(Date.now()).slice(-4)}`;
+
+    const id = await insertAndGetId(
+      `INSERT INTO financial_reports (
+        report_code, period_type, period_label, total_revenue_ugx, total_capital_ugx,
+        total_expenses_ugx, gross_profit_ugx, net_profit_ugx, orders_paid, stock_value_ugx,
+        notes, submitted_by, submitted_to, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?)`,
+      [
+        reportCode,
+        period,
+        analytics.periodTitle,
+        analytics.summary.revenueCollected,
+        analytics.summary.totalCapitalCost,
+        analytics.summary.totalExpenses,
+        analytics.summary.grossProfit,
+        analytics.summary.netProfit,
+        analytics.summary.ordersPaid,
+        analytics.stockValuation.totalRetailValueUgx,
+        String(notes).trim(),
+        req.admin.name,
+        String(submitted_to).trim() || 'Sales Manager',
+        now,
+      ]
+    );
+
+    const report = await get('SELECT * FROM financial_reports WHERE id = ?', [id]);
+    res.status(201).json({
+      report,
+      message: `Financial Report ${reportCode} (${analytics.periodTitle}) submitted to ${report.submitted_to}!`,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.patch('/finance/reports/:id', requireRoles('super_admin', 'system_admin'), async (req, res) => {
+  try {
+    const { status = 'approved' } = req.body || {};
+    await run('UPDATE financial_reports SET status = ?, reviewed_by = ? WHERE id = ?', [
+      status,
+      req.admin.name,
+      Number(req.params.id),
+    ]);
+    const report = await get('SELECT * FROM financial_reports WHERE id = ?', [Number(req.params.id)]);
+    res.json({ report, message: `Report ${report?.report_code} marked as ${status}.` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ==================== FINANCIAL MANAGEMENT ====================
-router.get('/transactions', async (req, res) => {
+router.get('/transactions', requireRoles('financial_admin'), async (req, res) => {
   try {
     const { from, to, type, payment_method } = req.query;
     let rows = await query('SELECT * FROM transactions ORDER BY tx_date DESC, id DESC');
@@ -1003,7 +1288,7 @@ router.get('/transactions', async (req, res) => {
   }
 });
 
-router.post('/transactions', async (req, res) => {
+router.post('/transactions', requireRoles('financial_admin'), async (req, res) => {
   try {
     const {
       tx_date = new Date().toISOString().slice(0, 10),
@@ -1045,17 +1330,60 @@ router.post('/transactions', async (req, res) => {
   }
 });
 
-router.delete('/transactions/:id', async (req, res) => {
+router.put('/transactions/:id', requireRoles('financial_admin'), async (req, res) => {
   try {
+    const existing = await get('SELECT * FROM transactions WHERE id = ?', [Number(req.params.id)]);
+    if (!existing) return res.status(404).json({ error: 'Transaction not found.' });
+    const {
+      tx_date = existing.tx_date,
+      tx_type = existing.tx_type,
+      category = existing.category,
+      payment_method = existing.payment_method,
+      amount_ugx = existing.amount_ugx,
+      reference_code = existing.reference_code,
+      customer_or_party = existing.customer_or_party,
+      description = existing.description,
+    } = req.body || {};
+
+    await run(
+      `UPDATE transactions SET tx_date=?, tx_type=?, category=?, payment_method=?, amount_ugx=?, reference_code=?, customer_or_party=?, description=? WHERE id=?`,
+      [
+        tx_date,
+        tx_type,
+        String(category).trim(),
+        String(payment_method).trim(),
+        parseInt(amount_ugx, 10) || existing.amount_ugx,
+        String(reference_code).trim(),
+        String(customer_or_party).trim(),
+        String(description).trim(),
+        existing.id,
+      ]
+    );
+    const updated = await get('SELECT * FROM transactions WHERE id = ?', [existing.id]);
+    res.json({ transaction: updated, message: 'Financial record updated.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/transactions/:id', requireRoles('financial_admin'), async (req, res) => {
+  try {
+    const tx = await get('SELECT * FROM transactions WHERE id = ?', [Number(req.params.id)]);
+    if (tx) {
+      await run(
+        'INSERT INTO deleted_archive (entity_type, entity_id, label, payload_json, deleted_by, restored, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+        ['transaction', tx.id, `${tx.category} (${tx.amount_ugx} UGX)`, JSON.stringify(tx), req.admin.name, new Date().toISOString()]
+      ).catch(() => {});
+    }
     await run('DELETE FROM transactions WHERE id = ?', [Number(req.params.id)]);
-    res.json({ message: 'Transaction deleted.' });
+    res.json({ message: 'Transaction deleted and archived.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 // ==================== SETTINGS, AWS S3 & YOOLA SMS ====================
-router.get('/settings', async (req, res) => {
+router.get('/settings', requireRoles('super_admin', 'system_admin'), async (req, res) => {
   try {
     const settings = await getSettingsMap();
     const storageStatus = await getStorageStatus();
@@ -1067,6 +1395,9 @@ router.get('/settings', async (req, res) => {
     const safeSettings = { ...settings };
     const secretFields = [
       'yoola_sms_api_key',
+      'pesapal_consumer_secret',
+      'relworx_api_key',
+      'relworx_webhook_secret',
       'flutterwave_secret_key',
       'flutterwave_secret_hash',
       'intasend_secret_key',
@@ -1084,6 +1415,15 @@ router.get('/settings', async (req, res) => {
       }
     }
 
+    const webhookByProvider = {
+      pesapal: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/pesapal',
+      relworx: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/relworx',
+      flutterwave: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/flutterwave',
+      intasend: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/intasend',
+      mtn_direct: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/mtn',
+      rukapay: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/rukapay',
+    };
+
     res.json({
       settings: safeSettings,
       storageStatus,
@@ -1092,10 +1432,12 @@ router.get('/settings', async (req, res) => {
         mode: gatewayConfig.mode,
         requestedMode: gatewayConfig.requestedMode,
         liveReady: gatewayConfig.liveReady,
+        pesapalConfigured: Boolean(gatewayConfig.pesapal.consumerKey && gatewayConfig.pesapal.consumerSecret),
+        relworxConfigured: Boolean(gatewayConfig.relworx.apiKey && gatewayConfig.relworx.accountNo),
         flutterwaveConfigured: Boolean(gatewayConfig.flutterwave.secretKey),
         intasendConfigured: Boolean(gatewayConfig.intasend.secretKey),
         settlementPhone: gatewayConfig.intasend.settlementPhone,
-        webhookUrl: 'https://uganda-prisons-store.netlify.app/api/payments/webhook/flutterwave',
+        webhookUrl: webhookByProvider[gatewayConfig.provider] || webhookByProvider.pesapal,
       },
       yoolaStatus: {
         configured: yoolaConfig.configured,
@@ -1111,7 +1453,7 @@ router.get('/settings', async (req, res) => {
   }
 });
 
-router.put('/settings', async (req, res) => {
+router.put('/settings', requireRoles('super_admin', 'system_admin'), async (req, res) => {
   try {
     const allowedKeys = [
       'store_name',
@@ -1137,6 +1479,14 @@ router.put('/settings', async (req, res) => {
       'aws_s3_public_url',
       'payment_gateway_provider',
       'payment_gateway_mode',
+      'admin_alert_phone',
+      'pesapal_consumer_key',
+      'pesapal_consumer_secret',
+      'pesapal_ipn_id',
+      'pesapal_env',
+      'relworx_api_key',
+      'relworx_account_no',
+      'relworx_webhook_secret',
       'flutterwave_public_key',
       'flutterwave_secret_key',
       'flutterwave_secret_hash',
@@ -1155,6 +1505,9 @@ router.put('/settings', async (req, res) => {
 
     const protectedSecrets = new Set([
       'yoola_sms_api_key',
+      'pesapal_consumer_secret',
+      'relworx_api_key',
+      'relworx_webhook_secret',
       'flutterwave_secret_key',
       'flutterwave_secret_hash',
       'intasend_secret_key',
@@ -1179,7 +1532,7 @@ router.put('/settings', async (req, res) => {
   }
 });
 
-router.post('/sms/test', async (req, res) => {
+router.post('/sms/test', requireRoles('super_admin', 'system_admin'), async (req, res) => {
   try {
     const { phone, message } = req.body;
     if (!phone) return res.status(400).json({ error: 'Recipient phone number is required.' });

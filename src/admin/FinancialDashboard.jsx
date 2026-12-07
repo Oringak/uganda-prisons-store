@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Download,
   FileSpreadsheet,
   FileText,
+  Package,
   Printer,
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   ShieldCheck,
+  TrendingUp,
 } from 'lucide-react';
 import { adminFetch, formatDateTime, formatUgx, getAdminToken } from '../utils/api';
 
@@ -16,6 +20,7 @@ const PERIODS = [
   { id: 'daily', label: 'Daily' },
   { id: 'weekly', label: 'Weekly (7 Days)' },
   { id: 'monthly', label: 'Monthly' },
+  { id: 'quarterly', label: 'Quarterly' },
   { id: 'annual', label: 'Annual' },
   { id: 'all', label: 'All-Time' },
 ];
@@ -33,6 +38,35 @@ export default function FinancialDashboard({ onToast }) {
   const [verifyCode, setVerifyCode] = useState('');
   const [verifyResult, setVerifyResult] = useState(null);
   const [verifyErr, setVerifyErr] = useState('');
+
+  // Submit Report to Sales Manager
+  const [reportPeriod, setReportPeriod] = useState('daily');
+  const [reportNotes, setReportNotes] = useState('');
+  const [submittedTo, setSubmittedTo] = useState('Sales Manager');
+  const [submittingRpt, setSubmittingRpt] = useState(false);
+
+  async function handleSubmitSalesReport(e) {
+    e.preventDefault();
+    setSubmittingRpt(true);
+    try {
+      const res = await adminFetch('/api/admin/finance/reports/submit', {
+        method: 'POST',
+        body: JSON.stringify({
+          period: reportPeriod,
+          date: selectedDate,
+          submitted_to: submittedTo,
+          notes: reportNotes,
+        }),
+      });
+      onToast(res.message);
+      setReportNotes('');
+      loadAnalytics();
+    } catch (err) {
+      onToast(err.message);
+    } finally {
+      setSubmittingRpt(false);
+    }
+  }
 
   async function loadAnalytics(overrides = {}) {
     setLoading(true);
@@ -235,6 +269,243 @@ export default function FinancialDashboard({ onToast }) {
             <div className="kpi-sub">
               Refunds: {formatUgx(data?.summary?.totalRefunds)} ({data?.summary?.cancelledOrders || 0} Cancelled)
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* PAYMENT FAILURE ALERTS: TECHNICAL (ACTION REQUIRED) vs INSUFFICIENT FUNDS (IGNORED) */}
+      {(data?.failedPayments || []).length > 0 && (
+        <div className="panel-card" style={{ borderLeft: '4px solid #b91c1c' }}>
+          <h4 style={{ color: '#b91c1c', marginBottom: 8 }}>
+            <AlertTriangle size={16} style={{ display: 'inline', marginRight: 6 }} />
+            Payment Failure Intelligence (Technical Errors vs Insufficient Funds)
+          </h4>
+          <p style={{ fontSize: '0.78rem', color: 'var(--ink-muted)', marginBottom: 10 }}>
+            <strong>Technical failures</strong> require Admin action to offer another payment option. <strong>Insufficient funds</strong> failures notify the customer via SMS and are automatically marked <em>Ignore</em>.
+          </p>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Order &amp; Phone</th>
+                  <th>Amount</th>
+                  <th>Category</th>
+                  <th>Failure Reason</th>
+                  <th>Admin Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.failedPayments.slice(0, 12).map((fp) => (
+                  <tr key={fp.id}>
+                    <td style={{ fontSize: '0.8rem' }}>
+                      <strong>{fp.order_reference}</strong>
+                      <div>{fp.payer_phone} ({fp.payment_method})</div>
+                    </td>
+                    <td><strong>{formatUgx(fp.amount_ugx)}</strong></td>
+                    <td>
+                      <span className={`status-badge ${fp.admin_action_required ? 'badge-red' : 'badge-gray'}`}>
+                        {String(fp.failure_category || 'failed').replace('_', ' ').toUpperCase()}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: '0.78rem' }}>{fp.failure_reason}</td>
+                    <td>
+                      {fp.admin_action_required ? (
+                        <span className="status-badge badge-red">ACTION: Contact &amp; Offer Alt Payment</span>
+                      ) : (
+                        <span className="status-badge badge-gray">IGNORE (Insufficient Funds / Cancelled)</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* AUTOMATED PROFIT ANALYSIS ENGINE (DAILY / WEEKLY / MONTHLY / QUARTERLY / ANNUAL) */}
+      {data?.profitAnalysis && (
+        <div className="panel-card" style={{ borderTop: '3px solid #15803d' }}>
+          <h4 style={{ color: '#15803d', marginBottom: 10 }}>
+            <TrendingUp size={16} style={{ display: 'inline', marginRight: 6 }} />
+            Automated Profit &amp; Capital Analysis (Daily, Weekly, Monthly, Quarterly &amp; Annual)
+          </h4>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Period</th>
+                  <th>Paid Orders</th>
+                  <th>Verified Sales</th>
+                  <th>Capital Cost (COGS)</th>
+                  <th>Gross Profit</th>
+                  <th>Expenditures</th>
+                  <th>Net Profit</th>
+                  <th>Margin</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  ['Daily (Today)', data.profitAnalysis.daily],
+                  ['Weekly (7 Days)', data.profitAnalysis.weekly],
+                  ['Monthly (This Month)', data.profitAnalysis.monthly],
+                  ['Quarterly (This Quarter)', data.profitAnalysis.quarterly],
+                  ['Annual (This Year)', data.profitAnalysis.annual],
+                ].map(([label, row]) => (
+                  <tr key={label}>
+                    <td><strong>{label}</strong></td>
+                    <td>{row?.ordersPaid || 0}</td>
+                    <td><strong>{formatUgx(row?.revenueUgx)}</strong></td>
+                    <td>{formatUgx(row?.capitalCostUgx)}</td>
+                    <td style={{ color: '#164785', fontWeight: 700 }}>{formatUgx(row?.grossProfitUgx)}</td>
+                    <td style={{ color: '#b91c1c' }}>{formatUgx(row?.expensesUgx)}</td>
+                    <td>
+                      <strong style={{ color: Number(row?.netProfitUgx || 0) >= 0 ? '#15803d' : '#b91c1c' }}>
+                        {formatUgx(row?.netProfitUgx)}
+                      </strong>
+                    </td>
+                    <td><span className="status-badge badge-blue">{row?.marginPct || 0}%</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* AVAILABLE STOCK INVENTORY & CAPITAL VALUATION */}
+      {data?.stockValuation && (
+        <div className="panel-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+            <h4 style={{ color: 'var(--ups-black)', margin: 0 }}>
+              <Package size={16} style={{ display: 'inline', marginRight: 6, color: '#9e1b4d' }} />
+              Available Stock Valuation &amp; Published Product Capital List
+            </h4>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <span className="status-badge badge-blue">Units in Stock: {data.stockValuation.totalUnitsInStock}</span>
+              <span className="status-badge badge-gold">Capital on Stock: {formatUgx(data.stockValuation.totalCapitalValueUgx)}</span>
+              <span className="status-badge badge-green">Retail Stock Value: {formatUgx(data.stockValuation.totalRetailValueUgx)}</span>
+            </div>
+          </div>
+          <div className="table-wrap" style={{ maxHeight: 280, overflowY: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Product &amp; SKU</th>
+                  <th>Stock Qty</th>
+                  <th>Unit Capital</th>
+                  <th>Unit Price</th>
+                  <th>Unit Profit</th>
+                  <th>Total Stock Capital</th>
+                  <th>Total Stock Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(data.stockValuation.items || []).map((st) => (
+                  <tr key={st.id}>
+                    <td>
+                      <strong>{st.name}</strong>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--ink-muted)' }}>{st.sku} • {st.category}</div>
+                    </td>
+                    <td>
+                      <span className={`status-badge ${st.stock_qty <= 0 ? 'badge-red' : st.stock_qty <= 10 ? 'badge-gold' : 'badge-green'}`}>
+                        {st.stock_qty}
+                      </span>
+                    </td>
+                    <td>{formatUgx(st.capital_cost_ugx)}</td>
+                    <td><strong>{formatUgx(st.price_ugx)}</strong></td>
+                    <td style={{ color: '#15803d', fontWeight: 700 }}>{formatUgx(st.unit_profit_ugx)}</td>
+                    <td>{formatUgx(st.total_capital_value_ugx)}</td>
+                    <td><strong>{formatUgx(st.total_retail_value_ugx)}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ALL PURCHASED ITEMS LIST + SUBMIT REPORT TO SALES MANAGER */}
+      <div className="form-grid" style={{ marginBottom: 18 }}>
+        <div className="panel-card" style={{ marginBottom: 0 }}>
+          <h4 style={{ marginBottom: 10 }}>All Verified Purchased Items ({data?.purchasedItems?.length || 0})</h4>
+          <div className="table-wrap" style={{ maxHeight: 260, overflowY: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Date &amp; Receipt</th>
+                  <th>Item &amp; Qty</th>
+                  <th>Sale / Profit</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(data?.purchasedItems || []).length === 0 ? (
+                  <tr><td colSpan="3" style={{ textAlign: 'center', color: 'var(--ink-muted)' }}>No verified purchased items in this period.</td></tr>
+                ) : (
+                  data.purchasedItems.slice(0, 25).map((it, idx) => (
+                    <tr key={idx}>
+                      <td style={{ fontSize: '0.75rem' }}>
+                        <strong>{it.receipt_number}</strong>
+                        <div>{it.date} • {it.customer_name}</div>
+                      </td>
+                      <td style={{ fontSize: '0.78rem' }}>
+                        <strong>{it.quantity} × {it.product_name}</strong>
+                        <div style={{ color: 'var(--ink-muted)' }}>{it.payment_method}</div>
+                      </td>
+                      <td style={{ fontSize: '0.78rem' }}>
+                        <strong>{formatUgx(it.line_total_ugx)}</strong>
+                        <div style={{ color: '#15803d' }}>Profit: {formatUgx(it.line_profit_ugx)}</div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* SUBMIT OFFICIAL REPORT TO SALES MANAGER */}
+        <div className="panel-card" style={{ marginBottom: 0 }}>
+          <h4 style={{ color: '#9e1b4d', marginBottom: 8 }}>
+            <Send size={15} style={{ display: 'inline', marginRight: 6 }} />
+            Submit Financial Report to Sales Manager
+          </h4>
+          <form onSubmit={handleSubmitSalesReport} style={{ marginBottom: 12 }}>
+            <div className="form-grid">
+              <div className="form-group">
+                <label className="form-label">Report Period</label>
+                <select className="select" value={reportPeriod} onChange={(e) => setReportPeriod(e.target.value)}>
+                  <option value="daily">Daily Financial Report</option>
+                  <option value="weekly">Weekly Financial Report</option>
+                  <option value="monthly">Monthly Financial Report</option>
+                  <option value="quarterly">Quarterly Financial Report</option>
+                  <option value="annual">Annual Financial Report</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Submit To</label>
+                <input className="input" value={submittedTo} onChange={(e) => setSubmittedTo(e.target.value)} />
+              </div>
+              <div className="form-group full">
+                <label className="form-label">Executive Notes / Remarks</label>
+                <input className="input" placeholder="Summary notes for Sales Manager..." value={reportNotes} onChange={(e) => setReportNotes(e.target.value)} />
+              </div>
+            </div>
+            <button type="submit" className="btn btn-primary btn-sm" style={{ marginTop: 10 }} disabled={submittingRpt}>
+              <Send size={13} /> {submittingRpt ? 'Submitting...' : 'Submit Signed Report to Sales Manager'}
+            </button>
+          </form>
+
+          <div style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: 6 }}>Recent Submitted Reports ({data?.submittedReports?.length || 0})</div>
+          <div style={{ maxHeight: 140, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {(data?.submittedReports || []).slice(0, 6).map((rp) => (
+              <div key={rp.id} style={{ padding: '6px 10px', background: '#f8f9fa', borderRadius: 6, fontSize: '0.75rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                <div>
+                  <strong>{rp.report_code}</strong> ({rp.period_label}) — Sales: <strong>{formatUgx(rp.total_revenue_ugx)}</strong> | Profit: <strong style={{ color: '#15803d' }}>{formatUgx(rp.net_profit_ugx)}</strong>
+                </div>
+                <span className={`status-badge ${rp.status === 'approved' ? 'badge-green' : 'badge-gold'}`}>{rp.status.toUpperCase()}</span>
+              </div>
+            ))}
           </div>
         </div>
       </div>
