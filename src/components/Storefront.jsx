@@ -540,8 +540,8 @@ export default function Storefront({ onToast }) {
             </span>
           </div>
           <div className="jm-top-banner-right">
-            <a href="tel:+256394915409" className="jm-call-pill">
-              <Phone size={12} /> Call to Order: +256 394 915 409
+            <a href={`tel:${String(storeInfo?.support?.phone || '+256394715409').replace(/[^\d+]/g, '')}`} className="jm-call-pill">
+              <Phone size={12} /> Call to Order: {storeInfo?.support?.phone || '+256 394 715 409'}
             </a>
           </div>
         </div>
@@ -817,11 +817,11 @@ export default function Storefront({ onToast }) {
           {/* Right Column: Jumia 2 Stacked Utility & Quick-Track Cards (Desktop) */}
           <aside className="jm-hero-right">
             <div className="jm-service-card">
-              <a href="tel:+256394915409" className="jm-service-item">
+              <a href={`tel:${String(storeInfo?.support?.phone || '+256394715409').replace(/[^\d+]/g, '')}`} className="jm-service-item">
                 <div className="jm-service-ico maroon"><Phone size={16} /></div>
                 <div>
                   <strong>CALL TO ORDER</strong>
-                  <span>+256 394 915 409</span>
+                  <span>{storeInfo?.support?.phone || '+256 394 715 409'}</span>
                 </div>
               </a>
               <button className="jm-service-item" onClick={() => setUnitsModalOpen(true)}>
@@ -1486,7 +1486,7 @@ export default function Storefront({ onToast }) {
               <li><a href="#track-order">Track Your Order &amp; Proof</a></li>
               <li><button onClick={() => setUnitsModalOpen(true)}>26 Uganda Prisons Pickup Units</button></li>
               <li><a href="/downloads/UPS-Market-Official-App.apk" download="UPS-Market-Official-App.apk">Download Android Mobile App (.APK)</a></li>
-              <li><a href="tel:+256394915409">Call to Order: +256 394 915 409</a></li>
+              <li><a href={`tel:${String(storeInfo?.support?.phone || '+256394715409').replace(/[^\d+]/g, '')}`}>Call to Order: {storeInfo?.support?.phone || '+256 394 715 409'}</a></li>
               <li><a href={`https://wa.me/${String(storeInfo?.support?.whatsappNumber || '256394715409').replace(/[^\d]/g, '')}`} target="_blank" rel="noreferrer">WhatsApp Support Desk (+256 394 715 409)</a></li>
             </ul>
           </div>
@@ -1516,7 +1516,7 @@ export default function Storefront({ onToast }) {
                 <MapPin size={14} color="#f5cd47" /> Plot 13/15 Parliament Ave &amp; Luzira Industries, Kampala
               </li>
               <li style={{ display: 'flex', gap: 7, alignItems: 'center' }}>
-                <Phone size={14} color="#f5cd47" /> {storeInfo?.support?.phone || '+256 394 915 409'}
+                <Phone size={14} color="#f5cd47" /> {storeInfo?.support?.phone || '+256 394 715 409'}
               </li>
               <li style={{ display: 'flex', gap: 7, alignItems: 'center' }}>
                 <Mail size={14} color="#f5cd47" /> {storeInfo?.support?.email || 'sales@prisons.go.ug'}

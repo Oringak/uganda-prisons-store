@@ -595,7 +595,7 @@ async function seedInitialData() {
     bank_branch: 'Kampala Corporate Branch',
     bulk_min_qty: '5',
     bulk_min_ugx: '1000000',
-    support_phone: '+256 394 915 409',
+    support_phone: '+256 394 715 409',
     support_email: 'sales@prisons.go.ug',
     yoola_sms_api_key: process.env.YOOLA_SMS_API_KEY || '',
     yoola_sms_sender_id: process.env.YOOLA_SMS_SENDER_ID || 'UPS-STORE',
@@ -1067,9 +1067,12 @@ async function syncUpsRealMedia() {
 async function syncRealFurnitureCatalog() {
   const now = new Date().toISOString();
 
-  // Update existing UPS WhatsApp care number if still on previous default
+  // Update existing UPS WhatsApp & support phone numbers if still on previous default
   await run(
     `UPDATE settings SET value = '+256394715409' WHERE \`key\` = 'whatsapp_care_number' AND value = '+256394915409'`
+  ).catch(() => {});
+  await run(
+    `UPDATE settings SET value = '+256 394 715 409' WHERE \`key\` = 'support_phone' AND value = '+256 394 915 409'`
   ).catch(() => {});
 
   // 1. Remove ONLY the old AI-generated wooden-bed & wooden-dining-set products & adverts (leave all Leather, Seeds & other items untouched!)

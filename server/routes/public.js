@@ -78,7 +78,7 @@ router.get('/store-info', async (req, res) => {
         minUgx: Number(s.bulk_min_ugx || 1000000),
       },
       support: {
-        phone: s.support_phone || '+256 394 915 409',
+        phone: s.support_phone || '+256 394 715 409',
         email: s.support_email || 'sales@prisons.go.ug',
         whatsappNumber: s.whatsapp_care_number || '+256394715409',
         whatsappMessage:
