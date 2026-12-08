@@ -38,6 +38,7 @@ import FinancialDashboard from './FinancialDashboard.jsx';
 import SecurityCenter from './SecurityCenter.jsx';
 import CustomerCareDesk from './CustomerCareDesk.jsx';
 import RoleManagement from './RoleManagement.jsx';
+import AdminChatroom from './AdminChatroom.jsx';
 import { convertImageToHd } from '../utils/hdImage';
 import {
   adminFetch,
@@ -68,10 +69,11 @@ const TAB_GROUPS = [
     ],
   },
   {
-    title: 'FINANCE & CUSTOMER CARE',
+    title: 'FINANCE, CARE & TEAM CHAT',
     items: [
       { id: 'finance', label: 'Financial Management', icon: Wallet, roles: ['super_admin', 'system_admin', 'financial_admin'] },
       { id: 'support', label: 'Customer Care Desk', icon: Headphones, roles: ['super_admin', 'system_admin', 'customer_care_admin'] },
+      { id: 'chat', label: 'Admin Chatroom (E2EE)', icon: MessageSquare, roles: ['super_admin', 'system_admin', 'media_admin', 'financial_admin', 'security_admin', 'customer_care_admin'] },
     ],
   },
   {
@@ -159,7 +161,7 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
     animation_style: 'ken-burns',
     duration_sec: 6,
     media_type: 'image',
-    media_url: '/images/products/wooden-bed.jpg',
+    media_url: '/images/furniture/ups-fur-11.jpg',
     active: true,
   });
   const [advFile, setAdvFile] = useState(null);
@@ -840,8 +842,12 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
         {/* Grouped Jumia Seller Center Sidebar */}
         <aside className="admin-sidebar sc-sidebar no-print">
           <div className="sc-admin-profile-card">
-            <div className="sc-avatar">
-              <ShieldCheck size={18} color="#f5cd47" />
+            <div className="sc-avatar" style={{ overflow: 'hidden' }}>
+              {admin.avatar_url ? (
+                <img src={admin.avatar_url} alt={admin.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              ) : (
+                <ShieldCheck size={18} color="#f5cd47" />
+              )}
             </div>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 800, color: '#fff', fontSize: '0.86rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -2142,6 +2148,15 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
         {/* ==================== TAB: CUSTOMER CARE DESK ==================== */}
         {tab === 'support' && <CustomerCareDesk onToast={onToast} />}
 
+        {/* ==================== TAB: ENCRYPTED ADMIN CHATROOM (ALL ROLES) ==================== */}
+        {tab === 'chat' && (
+          <AdminChatroom
+            currentAdmin={admin}
+            onAvatarUpdated={(url) => setAdmin((prev) => (prev ? { ...prev, avatar_url: url } : prev))}
+            onToast={onToast}
+          />
+        )}
+
         {/* ==================== TAB: CYBERSECURITY CENTER ==================== */}
         {tab === 'security' && <SecurityCenter onToast={onToast} />}
 
@@ -2365,6 +2380,68 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                     placeholder="Matching verif-hash from Flutterwave"
                     value={cfgForm.flutterwave_secret_hash === '__UNCHANGED__' ? '' : cfgForm.flutterwave_secret_hash || ''}
                     onChange={(e) => setCfgForm({ ...cfgForm, flutterwave_secret_hash: e.target.value })}
+                  />
+                </div>
+
+                {/* AI ASSISTANT, WHATSAPP CARE & TOLL-FREE CALL CONFIG */}
+                <div className="form-group full" style={{ borderTop: '1px solid var(--border)', paddingTop: 14, marginTop: 6 }}>
+                  <h4 style={{ color: '#9e1b4d', marginBottom: 4 }}>
+                    <Headphones size={16} style={{ display: 'inline', marginRight: 6 }} />
+                    Customer AI Assistant, WhatsApp Customer Care &amp; Toll-Free Call Line
+                  </h4>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">WhatsApp Customer Care Number</label>
+                  <input
+                    className="input"
+                    placeholder="+256394915409"
+                    value={cfgForm.whatsapp_care_number || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, whatsapp_care_number: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Toll-Free Customer Care Call Number</label>
+                  <input
+                    className="input"
+                    placeholder="0800100200"
+                    value={cfgForm.toll_free_number || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, toll_free_number: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Customer AI Assistant Enabled</label>
+                  <select
+                    className="select"
+                    value={String(cfgForm.ai_assistant_enabled ?? 'true')}
+                    onChange={(e) => setCfgForm({ ...cfgForm, ai_assistant_enabled: e.target.value })}
+                  >
+                    <option value="true">Enabled (Live on Mobile App &amp; Website)</option>
+                    <option value="false">Disabled</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Default WhatsApp Pre-filled Message</label>
+                  <input
+                    className="input"
+                    value={cfgForm.whatsapp_care_message || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, whatsapp_care_message: e.target.value })}
+                  />
+                </div>
+                <div className="form-group full">
+                  <label className="form-label">AI Assistant Welcome Greeting</label>
+                  <input
+                    className="input"
+                    value={cfgForm.ai_welcome_message || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, ai_welcome_message: e.target.value })}
+                  />
+                </div>
+                <div className="form-group full">
+                  <label className="form-label">AI Custom Institutional Notice / Knowledge (Appended to AI Answers)</label>
+                  <input
+                    className="input"
+                    placeholder="e.g. Visit Luzira Prisons Showroom Mon-Sat 8am-5pm for live furniture inspection."
+                    value={cfgForm.ai_custom_knowledge || ''}
+                    onChange={(e) => setCfgForm({ ...cfgForm, ai_custom_knowledge: e.target.value })}
                   />
                 </div>
 

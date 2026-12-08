@@ -39,6 +39,7 @@ import CheckoutModal from './CheckoutModal.jsx';
 import CustomerAuthModal from './CustomerAuthModal.jsx';
 import CustomerAccountModal from './CustomerAccountModal.jsx';
 import CustomerCareModal from './CustomerCareModal.jsx';
+import AiAssistantWidget from './AiAssistantWidget.jsx';
 import InstallAppBanner from './InstallAppBanner.jsx';
 import {
   apiFetch,
@@ -68,9 +69,9 @@ const JUMIA_SIDEBAR_MENU = [
 ];
 
 const QUICK_TILES = [
-  { label: 'Wooden Beds', img: '/images/products/wooden-bed.jpg', category: 'Furniture', search: 'Bed' },
-  { label: 'Tables & Chairs', img: '/images/products/wooden-dining-set.jpg', category: 'Furniture', search: 'Dining' },
-  { label: 'Office Desks', img: '/images/ups/ups-11.jpg', category: 'Furniture', search: 'Desk' },
+  { label: 'Sofa & Living Sets', img: '/images/furniture/ups-fur-11.jpg', category: 'Furniture', search: 'Sofa' },
+  { label: 'Executive Chairs', img: '/images/furniture/ups-fur-14.jpg', category: 'Furniture', search: 'Chair' },
+  { label: 'Office Desks', img: '/images/furniture/ups-fur-02.jpg', category: 'Furniture', search: 'Desk' },
   { label: 'Leather Shoes', img: '/images/products/leather-shoes.jpg', category: 'Leather Footwear', search: 'Shoe' },
   { label: 'Leather Steppers', img: '/images/products/leather-sandals.jpg', category: 'Leather Footwear', search: 'Stepper' },
   { label: 'Hybrid Maize', img: '/images/products/hybrid-maize-seeds.jpg', category: 'Agricultural Seeds', search: 'Maize' },
@@ -692,8 +693,21 @@ export default function Storefront({ onToast }) {
                     26 Uganda Prisons Pickup Units
                   </button>
                   <a href="#about" onMouseDown={() => setHelpOpen(false)}>Payment Guide (MoMo, Airtel, Bank)</a>
-                  <a href="https://wa.me/256394915409" target="_blank" rel="noreferrer" className="jm-help-cta">
-                    <MessageCircle size={15} /> WhatsApp Sales Desk
+                  <a
+                    href={`tel:${String(storeInfo?.support?.tollFreeNumber || '0800100200').replace(/[^\d+*#]/g, '')}`}
+                    onMouseDown={() => setHelpOpen(false)}
+                    style={{ fontWeight: 800, color: '#164785' }}
+                  >
+                    <Phone size={14} style={{ display: 'inline', marginRight: 5 }} />
+                    Toll-Free Call: {storeInfo?.support?.tollFreeNumber || '0800 100 200'}
+                  </a>
+                  <a
+                    href={`https://wa.me/${String(storeInfo?.support?.whatsappNumber || '256394915409').replace(/[^\d]/g, '')}?text=${encodeURIComponent(storeInfo?.support?.whatsappMessage || 'Hello UPS Customer Care')}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="jm-help-cta"
+                  >
+                    <MessageCircle size={15} /> WhatsApp Customer Care
                   </a>
                 </div>
               )}
@@ -2044,6 +2058,13 @@ export default function Storefront({ onToast }) {
           onToast={onToast}
         />
       )}
+
+      <AiAssistantWidget
+        storeInfo={storeInfo}
+        customer={customer}
+        onSelectProduct={(p) => setSelectedProduct(p)}
+        onOpenCare={() => setCareOpen(true)}
+      />
 
       {selectedArticle && (
         <div className="modal-backdrop" onClick={closeAllOverlays}>

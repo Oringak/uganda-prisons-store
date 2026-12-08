@@ -10,7 +10,9 @@ const adminRoutes = require('./routes/admin');
 const customerRoutes = require('./routes/customer');
 const paymentRoutes = require('./routes/payments');
 const securityRoutes = require('./routes/security');
+const adminChatRoutes = require('./routes/adminChat');
 const { publicSupportRouter, adminSupportRouter } = require('./routes/support');
+const { publicAiRouter, adminAiRouter } = require('./routes/ai');
 const { securityShieldMiddleware } = require('./middleware/securityShield');
 const { UPLOADS_ROOT } = require('./services/storage');
 
@@ -36,9 +38,12 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 // API routes
 app.use('/api', publicRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/ai', publicAiRouter);
 app.use('/api/support', publicSupportRouter);
 app.use('/api/customer', customerRoutes);
 app.use('/api/admin/support', adminSupportRouter);
+app.use('/api/admin/ai', adminAiRouter);
+app.use('/api/admin', adminChatRoutes);
 app.use('/api/admin', securityRoutes);
 app.use('/api/admin', adminRoutes);
 

@@ -32,15 +32,22 @@ export default function CustomerCareDesk({ onToast }) {
   const [sendSms, setSendSms] = useState(true);
   const [replyStatus, setReplyStatus] = useState('');
   const [sending, setSending] = useState(false);
+  const [aiLogs, setAiLogs] = useState([]);
+  const [channelLogs, setChannelLogs] = useState([]);
 
   async function loadTickets() {
     setLoading(true);
     try {
       const qs = new URLSearchParams({ status: statusFilter, category: categoryFilter });
       if (search.trim()) qs.set('search', search.trim());
-      const res = await adminFetch(`/api/admin/support/tickets?${qs.toString()}`);
+      const [res, aiRes] = await Promise.all([
+        adminFetch(`/api/admin/support/tickets?${qs.toString()}`),
+        adminFetch('/api/admin/ai/logs').catch(() => ({ logs: [], channelLogs: [] })),
+      ]);
       setTickets(res.tickets || []);
       setStats(res.stats || {});
+      setAiLogs(aiRes.logs || []);
+      setChannelLogs(aiRes.channelLogs || []);
     } catch (err) {
       onToast(err.message);
     } finally {
@@ -316,6 +323,65 @@ export default function CustomerCareDesk({ onToast }) {
               </form>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* LIVE AI ASSISTANT LOGS & WHATSAPP / TOLL-FREE CALL ACTIVITY */}
+      <div className="form-grid" style={{ marginTop: 18 }}>
+        <div className="panel-card" style={{ marginBottom: 0 }}>
+          <h4 style={{ marginBottom: 10 }}>Recent Customer AI Assistant Inquiries ({aiLogs.length})</h4>
+          <div className="table-wrap" style={{ maxHeight: 240, overflowY: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  <th>Question Asked</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {aiLogs.length === 0 ? (
+                  <tr><td colSpan="3" style={{ textAlign: 'center', color: 'var(--ink-muted)' }}>Customer AI questions appear here live.</td></tr>
+                ) : (
+                  aiLogs.slice(0, 15).map((l) => (
+                    <tr key={l.id}>
+                      <td style={{ fontSize: '0.76rem' }}><strong>{l.customer_name}</strong><div>{l.customer_phone}</div></td>
+                      <td style={{ fontSize: '0.78rem' }}>{l.user_message}</td>
+                      <td style={{ fontSize: '0.72rem', whiteSpace: 'nowrap' }}>{formatDateTime(l.created_at)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="panel-card" style={{ marginBottom: 0 }}>
+          <h4 style={{ marginBottom: 10 }}>WhatsApp Chat &amp; Toll-Free Call Activity ({channelLogs.length})</h4>
+          <div className="table-wrap" style={{ maxHeight: 240, overflowY: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Channel</th>
+                  <th>Customer / Note</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {channelLogs.length === 0 ? (
+                  <tr><td colSpan="3" style={{ textAlign: 'center', color: 'var(--ink-muted)' }}>WhatsApp &amp; Toll-Free customer interactions log here live.</td></tr>
+                ) : (
+                  channelLogs.slice(0, 15).map((c) => (
+                    <tr key={c.id}>
+                      <td><span className={`status-badge ${c.channel === 'whatsapp_care' ? 'badge-green' : 'badge-blue'}`}>{c.channel}</span></td>
+                      <td style={{ fontSize: '0.78rem' }}><strong>{c.customer_name}</strong> • {c.context_note}</td>
+                      <td style={{ fontSize: '0.72rem', whiteSpace: 'nowrap' }}>{formatDateTime(c.created_at)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>

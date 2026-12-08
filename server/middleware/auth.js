@@ -92,7 +92,7 @@ async function requireAdmin(req, res, next) {
       return res.status(403).json({ error: 'Admin privileges required.' });
     }
 
-    const dbAdmin = await get('SELECT id, name, email, role, active, token_version FROM admins WHERE id = ?', [
+    const dbAdmin = await get('SELECT id, name, email, role, avatar_url, active, token_version FROM admins WHERE id = ?', [
       Number(decoded.id),
     ]);
     if (!dbAdmin) {
@@ -120,6 +120,7 @@ async function requireAdmin(req, res, next) {
       name: dbAdmin.name,
       email: dbAdmin.email,
       role: dbAdmin.role || 'super_admin',
+      avatar_url: dbAdmin.avatar_url || '',
       sid: decoded.sid || '',
     };
     return next();

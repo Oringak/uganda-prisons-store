@@ -128,6 +128,26 @@ publicSupportRouter.post('/tickets/:ticketNumber/reply', async (req, res) => {
   }
 });
 
+publicSupportRouter.post('/channel-log', optionalCustomer, async (req, res) => {
+  try {
+    const { channel = 'whatsapp', context_note = '' } = req.body || {};
+    await run(
+      `INSERT INTO care_channel_logs (channel, customer_name, customer_phone, context_note, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [
+        String(channel).slice(0, 36),
+        req.customer?.full_name || 'Guest',
+        req.customer?.phone || '',
+        String(context_note).slice(0, 280),
+        new Date().toISOString(),
+      ]
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ==================== ADMIN CUSTOMER CARE DESK (MTN CARE STYLE) ====================
 adminSupportRouter.use(requireAdmin, requireRoles('customer_care_admin'));
 

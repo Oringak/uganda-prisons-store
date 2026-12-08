@@ -95,7 +95,13 @@ router.post('/login', async (req, res) => {
     const token = signAdminToken(admin, sid);
     res.json({
       token,
-      admin: { id: admin.id, name: admin.name, email: admin.email, role: admin.role || 'super_admin' },
+      admin: {
+        id: admin.id,
+        name: admin.name,
+        email: admin.email,
+        role: admin.role || 'super_admin',
+        avatar_url: admin.avatar_url || '',
+      },
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1470,6 +1476,12 @@ router.put('/settings', requireRoles('super_admin', 'system_admin'), async (req,
       'bulk_min_ugx',
       'support_phone',
       'support_email',
+      'whatsapp_care_number',
+      'whatsapp_care_message',
+      'toll_free_number',
+      'ai_assistant_enabled',
+      'ai_welcome_message',
+      'ai_custom_knowledge',
       'yoola_sms_api_key',
       'yoola_sms_sender_id',
       'yoola_sms_sandbox',
