@@ -11,6 +11,7 @@ const {
   parseOrderItems,
 } = require('../services/paymentEngine');
 const { streamPaymentReceiptPdf } = require('../services/pdfReceipt');
+const { logActivity } = require('../services/activityLogger');
 
 const router = express.Router();
 
@@ -392,6 +393,15 @@ router.get('/receipt/:receiptNumber/pdf', async (req, res) => {
       return res.status(404).json({ error: 'Verified payment receipt not found. Receipts are only issued after verified payment.' });
     }
     const settings = await getSettingsMap();
+    await logActivity({
+      req,
+      actorType: 'customer',
+      actorName: receipt.customer_name,
+      actorContact: receipt.customer_phone,
+      category: 'payment',
+      actionType: 'RECEIPT_DOWNLOADED',
+      summary: `Official PDF Receipt ${receipt.receipt_number} (${receipt.order_reference}, UGX ${Number(receipt.amount_paid_ugx).toLocaleString('en-UG')}) was downloaded/printed.`,
+    });
     streamPaymentReceiptPdf(res, receipt, settings);
   } catch (err) {
     res.status(500).json({ error: err.message });

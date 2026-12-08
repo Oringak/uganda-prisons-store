@@ -2,6 +2,7 @@ const express = require('express');
 const { query, run, getSettingsMap } = require('../db');
 const { UGANDA_PRISON_UNITS } = require('../data/prisonUnits');
 const { optionalCustomer, requireAdmin, requireRoles } = require('../middleware/auth');
+const { logActivity } = require('../services/activityLogger');
 
 const publicAiRouter = express.Router();
 const adminAiRouter = express.Router();
@@ -140,6 +141,17 @@ publicAiRouter.post('/chat', optionalCustomer, async (req, res) => {
       ]
     ).catch(() => {});
 
+    await logActivity({
+      req,
+      actorType: req.customer ? 'customer' : 'guest',
+      actorId: req.customer?.id || null,
+      actorName: req.customer?.full_name || customer_name || 'Guest Shopper',
+      actorContact: req.customer?.phone || customer_phone || '',
+      category: 'ai',
+      actionType: 'AI_QUESTION_ASKED',
+      summary: `${req.customer?.full_name || customer_name || 'Guest Shopper'} asked AI Assistant: "${String(message).trim().slice(0, 140)}"`,
+    });
+
     res.json({
       reply,
       products: matchedProducts,
@@ -162,6 +174,17 @@ adminAiRouter.get('/logs', async (req, res) => {
       query('SELECT * FROM ai_chat_logs ORDER BY id DESC LIMIT 60'),
       query('SELECT * FROM care_channel_logs ORDER BY id DESC LIMIT 60'),
     ]);
+    await logActivity({
+      req,
+      actorType: req.customer ? 'customer' : 'guest',
+      actorId: req.customer?.id || null,
+      actorName: req.customer?.full_name || customer_name || 'Guest Shopper',
+      actorContact: req.customer?.phone || customer_phone || '',
+      category: 'ai',
+      actionType: 'AI_QUESTION_ASKED',
+      summary: `${req.customer?.full_name || customer_name || 'Guest Shopper'} asked AI Assistant: "${String(message).trim().slice(0, 140)}"`,
+    });
+
     res.json({ logs, channelLogs });
   } catch (err) {
     res.status(500).json({ error: err.message });

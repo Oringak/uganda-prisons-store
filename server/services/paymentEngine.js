@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { query, get, run, insertAndGetId, getSettingsMap } = require('../db');
 const { sendPaymentVerifiedSms, sendYoolaSms } = require('./yoolaSms');
+const { logActivity } = require('./activityLogger');
 
 function normalizeUgPhone(raw) {
   let s = String(raw || '').replace(/[^\d+]/g, '').replace(/^\+/, '');
@@ -677,6 +678,14 @@ async function initiatePayment({ order, paymentMethod, payerPhone = '', idempote
   );
 
   const payment = await get('SELECT * FROM payments WHERE id = ?', [paymentId]);
+  await logActivity({
+    actorType: 'customer',
+    actorName: order.customer_name,
+    actorContact: phone || order.customer_phone,
+    category: 'payment',
+    actionType: 'PAYMENT_INITIATED',
+    summary: `${order.customer_name} initiated ${method} payment of UGX ${amountUgx.toLocaleString('en-UG')} for Order ${order.reference_code} (Ref: ${providerRef}).`,
+  });
 
   return {
     payment,
@@ -877,6 +886,14 @@ async function verifyAndCompletePayment({
 
   const updatedOrder = await get('SELECT * FROM orders WHERE id = ?', [targetOrder.id]);
   const receipt = await get('SELECT * FROM receipts WHERE id = ?', [receiptId]);
+  await logActivity({
+    actorType: 'customer',
+    actorName: updatedOrder.customer_name,
+    actorContact: updatedOrder.customer_phone,
+    category: 'payment',
+    actionType: 'PAYMENT_PAID',
+    summary: `PAID: ${updatedOrder.customer_name} completed ${updatedOrder.payment_method} payment of UGX ${expectedAmount.toLocaleString('en-UG')} for ${updatedOrder.reference_code}. Official Receipt ${receiptNumber} issued!`,
+  });
 
   // 8. Send Yoola SMS confirmation asynchronously
   const sms = await sendPaymentVerifiedSms({
@@ -995,6 +1012,14 @@ async function markPaymentFailed({
   }
 
   const updatedPayment = await get('SELECT * FROM payments WHERE id = ?', [payment.id]);
+  await logActivity({
+    actorType: 'customer',
+    actorName: order?.customer_name || 'Customer',
+    actorContact: order?.customer_phone || payment.payer_phone,
+    category: 'payment',
+    actionType: 'PAYMENT_FAILED',
+    summary: `PAYMENT ${normalized.toUpperCase()} [${category.toUpperCase()}]: ${order?.customer_name || 'Customer'} (${order?.reference_code || payment.order_reference}) — UGX ${Number(payment.amount_ugx).toLocaleString('en-UG')}. Reason: ${reason}`,
+  });
   return {
     ok: true,
     payment: updatedPayment,

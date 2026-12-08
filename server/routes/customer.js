@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const { query, get, run, insertAndGetId } = require('../db');
 const { signCustomerToken, requireCustomer, createTrackedSession } = require('../middleware/auth');
 const { normalizeUgandaPhone, sendYoolaSms } = require('../services/yoolaSms');
+const { logActivity } = require('../services/activityLogger');
 
 const router = express.Router();
 
@@ -85,6 +86,16 @@ router.post('/register', async (req, res) => {
     const customer = sanitizeCustomer(await get('SELECT * FROM customers WHERE id = ?', [id]));
     const sid = await createTrackedSession({ userType: 'customer', user: customer, req });
     const token = signCustomerToken(customer, sid);
+    await logActivity({
+      req,
+      actorType: 'customer',
+      actorId: customer.id,
+      actorName: customer.full_name,
+      actorContact: customer.phone,
+      category: 'account',
+      actionType: 'CUSTOMER_REGISTERED',
+      summary: `New customer ${customer.full_name} (+${customer.phone}, ${customer.default_district}) created a UPS Market account.`,
+    });
 
     // Send Welcome SMS via Yoola SMS asynchronously
     sendYoolaSms({
@@ -136,6 +147,16 @@ router.post('/login', async (req, res) => {
     const safe = sanitizeCustomer(customer);
     const sid = await createTrackedSession({ userType: 'customer', user: safe, req });
     const token = signCustomerToken(safe, sid);
+    await logActivity({
+      req,
+      actorType: 'customer',
+      actorId: safe.id,
+      actorName: safe.full_name,
+      actorContact: safe.phone,
+      category: 'account',
+      actionType: 'CUSTOMER_LOGIN',
+      summary: `Customer ${safe.full_name} (+${safe.phone}) signed into their UPS Market account.`,
+    });
     res.json({ token, customer: safe, message: `Welcome back, ${safe.full_name}!` });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -182,6 +203,16 @@ router.put('/profile', requireCustomer, async (req, res) => {
     );
 
     const updated = sanitizeCustomer(await get('SELECT * FROM customers WHERE id = ?', [existing.id]));
+    await logActivity({
+      req,
+      actorType: 'customer',
+      actorId: updated.id,
+      actorName: updated.full_name,
+      actorContact: updated.phone,
+      category: 'account',
+      actionType: 'PROFILE_UPDATED',
+      summary: `Customer ${updated.full_name} updated their address book / pickup unit (${updated.default_district}).`,
+    });
     res.json({ customer: updated, message: 'Address book & profile updated!' });
   } catch (err) {
     res.status(500).json({ error: err.message });

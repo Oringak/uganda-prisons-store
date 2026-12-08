@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { query, get, run, insertAndGetId } = require('../db');
 const { optionalCustomer, requireAdmin, requireRoles } = require('../middleware/auth');
 const { sendYoolaSms } = require('../services/yoolaSms');
+const { logActivity } = require('../services/activityLogger');
 
 const publicSupportRouter = express.Router();
 const adminSupportRouter = express.Router();
@@ -78,6 +79,16 @@ publicSupportRouter.post('/tickets', optionalCustomer, async (req, res) => {
     }).catch(() => {});
 
     const ticket = await get('SELECT * FROM support_tickets WHERE id = ?', [ticketId]);
+    await logActivity({
+      req,
+      actorType: req.customer ? 'customer' : 'guest',
+      actorId: req.customer?.id || null,
+      actorName: ticket.customer_name,
+      actorContact: ticket.customer_phone,
+      category: 'support',
+      actionType: 'TICKET_SUBMITTED',
+      summary: `${ticket.customer_name} opened Customer Care Ticket ${ticket.ticket_number} [${ticket.category}]: "${ticket.subject}"`,
+    });
     res.status(201).json({
       ticket,
       message: `Thank you! Your Customer Care Ticket ${ticketNumber} has been opened.`,
@@ -142,6 +153,16 @@ publicSupportRouter.post('/channel-log', optionalCustomer, async (req, res) => {
         new Date().toISOString(),
       ]
     );
+    await logActivity({
+      req,
+      actorType: req.customer ? 'customer' : 'guest',
+      actorId: req.customer?.id || null,
+      actorName: req.customer?.full_name || 'Guest Visitor',
+      actorContact: req.customer?.phone || '',
+      category: 'support',
+      actionType: String(channel).toUpperCase(),
+      summary: `${req.customer?.full_name || 'Guest Visitor'} tapped ${channel === 'whatsapp_care' ? 'WhatsApp Customer Care' : 'Toll-Free Call'} (${context_note || 'Storefront'}).`,
+    });
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });

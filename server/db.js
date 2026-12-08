@@ -489,6 +489,25 @@ async function createTables() {
       INDEX idx_acall_callee (callee_id, status),
       INDEX idx_acall_caller (caller_id, status)
     )${tableSuffix}`,
+    `CREATE TABLE IF NOT EXISTS activity_logs (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      actor_type VARCHAR(24) NOT NULL DEFAULT 'guest',
+      actor_id INT DEFAULT NULL,
+      actor_name VARCHAR(200) NOT NULL DEFAULT 'Guest Shopper',
+      actor_contact VARCHAR(191) DEFAULT '',
+      actor_role VARCHAR(60) DEFAULT 'guest',
+      action_category VARCHAR(40) NOT NULL DEFAULT 'shopping',
+      action_type VARCHAR(80) NOT NULL,
+      summary TEXT NOT NULL,
+      metadata_json LONGTEXT,
+      ip_address VARCHAR(80) DEFAULT '',
+      device_info VARCHAR(240) DEFAULT '',
+      is_read TINYINT(1) NOT NULL DEFAULT 0,
+      created_at VARCHAR(64) NOT NULL,
+      INDEX idx_act_created (created_at),
+      INDEX idx_act_cat (action_category),
+      INDEX idx_act_read (is_read)
+    )${tableSuffix}`,
   ];
 
   for (const stmt of statements) {

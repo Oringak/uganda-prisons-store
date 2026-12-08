@@ -7,6 +7,7 @@ const { uploadMediaFile, getStorageStatus } = require('../services/storage');
 const { sendOrderCreatedSms, sendProofSubmittedSms } = require('../services/yoolaSms');
 const { optionalCustomer } = require('../middleware/auth');
 const { syncOrderItems } = require('../services/paymentEngine');
+const { logActivity } = require('../services/activityLogger');
 
 const router = express.Router();
 const upload = multer({
@@ -283,6 +284,17 @@ router.post('/orders', optionalCustomer, async (req, res) => {
 
     const createdOrder = formatOrder(await get('SELECT * FROM orders WHERE id = ?', [orderId]));
     await syncOrderItems(createdOrder).catch(() => {});
+    await logActivity({
+      req,
+      actorType: req.customer ? 'customer' : 'guest',
+      actorId: req.customer?.id || null,
+      actorName: createdOrder.customer_name,
+      actorContact: createdOrder.customer_phone,
+      category: 'order',
+      actionType: 'ORDER_PLACED',
+      summary: `${createdOrder.customer_name} (${createdOrder.customer_phone}) placed Order ${createdOrder.reference_code} for UGX ${Number(createdOrder.total_ugx).toLocaleString('en-UG')} via ${createdOrder.payment_method} (${verifiedItems.length} item line(s)).`,
+      metadata: { reference_code: createdOrder.reference_code, total_ugx: createdOrder.total_ugx, payment_method: createdOrder.payment_method },
+    });
 
     // Trigger Yoola SMS notification asynchronously (capture result cleanly)
     const smsResult = await sendOrderCreatedSms(createdOrder).catch((e) => ({
@@ -312,6 +324,15 @@ router.get('/orders/track/:reference', async (req, res) => {
     }
     const receipt = await get('SELECT * FROM receipts WHERE order_id = ?', [order.id]);
     const latestPayment = await get('SELECT * FROM payments WHERE order_id = ? ORDER BY id DESC LIMIT 1', [order.id]);
+    await logActivity({
+      req,
+      actorType: 'customer',
+      actorName: order.customer_name,
+      actorContact: order.customer_phone,
+      category: 'order',
+      actionType: 'ORDER_TRACKED',
+      summary: `Order ${order.reference_code} (${order.customer_name}) was tracked online.`,
+    });
     res.json({ order: formatOrder(order), receipt: receipt || null, payment: latestPayment || null });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -356,6 +377,15 @@ router.post('/orders/:reference/proof', upload.single('proof'), async (req, res)
     );
 
     const updatedOrder = formatOrder(await get('SELECT * FROM orders WHERE id = ?', [order.id]));
+    await logActivity({
+      req,
+      actorType: 'customer',
+      actorName: updatedOrder.customer_name,
+      actorContact: updatedOrder.customer_phone,
+      category: 'payment',
+      actionType: 'PROOF_UPLOADED',
+      summary: `${updatedOrder.customer_name} uploaded Proof of Payment for Order ${updatedOrder.reference_code} (Tx Ref: ${payment_tx_ref.trim() || 'Attached file'}).`,
+    });
     const smsResult = await sendProofSubmittedSms(updatedOrder).catch((e) => ({
       ok: false,
       error: e.message,

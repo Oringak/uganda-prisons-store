@@ -41,6 +41,7 @@ import CustomerAccountModal from './CustomerAccountModal.jsx';
 import CustomerCareModal from './CustomerCareModal.jsx';
 import AiAssistantWidget from './AiAssistantWidget.jsx';
 import InstallAppBanner from './InstallAppBanner.jsx';
+import { trackCustomerActivity } from '../utils/activityTracker';
 import {
   apiFetch,
   customerFetch,
@@ -305,6 +306,15 @@ export default function Storefront({ onToast }) {
     return (feat.length ? feat : products).slice(0, 8);
   }, [products]);
 
+  useEffect(() => {
+    trackCustomerActivity({
+      category: 'shopping',
+      action_type: 'APP_OPENED',
+      summary: `${customer?.full_name || 'Guest Visitor'} opened UPS Market storefront`,
+      customer,
+    });
+  }, []);
+
   const furnitureItems = useMemo(
     () => products.filter((p) => p.category === 'Furniture'),
     [products]
@@ -349,6 +359,14 @@ export default function Storefront({ onToast }) {
     e.preventDefault();
     setCategory('All');
     setSearchFocused(false);
+    if (search.trim()) {
+      trackCustomerActivity({
+        category: 'shopping',
+        action_type: 'SEARCH_PERFORMED',
+        summary: `${customer?.full_name || 'Guest Visitor'} searched for "${search.trim()}"`,
+        customer,
+      });
+    }
     document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
   }
 
@@ -360,6 +378,12 @@ export default function Storefront({ onToast }) {
         return prev.filter((id) => id !== product.id);
       }
       onToast(`Saved "${product.name}" to Wishlist`);
+      trackCustomerActivity({
+        category: 'shopping',
+        action_type: 'SAVED_WISHLIST',
+        summary: `${customer?.full_name || 'Guest Visitor'} saved "${product.name}" (${formatUgx(product.price_ugx)}) to Wishlist`,
+        customer,
+      });
       return [...prev, product.id];
     });
   }
@@ -375,6 +399,12 @@ export default function Storefront({ onToast }) {
       return [...prev, { ...product, quantity: qty }];
     });
     onToast(`Added ${qty} × ${product.name} to Cart`);
+    trackCustomerActivity({
+      category: 'shopping',
+      action_type: 'ADDED_TO_CART',
+      summary: `${customer?.full_name || 'Guest Visitor'} added ${qty} × "${product.name}" (${formatUgx(product.price_ugx * qty)}) to Cart`,
+      customer,
+    });
   }
 
   function updateCartQty(id, delta) {
@@ -388,6 +418,12 @@ export default function Storefront({ onToast }) {
   function openProductDetail(product) {
     setSelectedProduct(product);
     setDetailQty(1);
+    trackCustomerActivity({
+      category: 'shopping',
+      action_type: 'PRODUCT_VIEWED',
+      summary: `${customer?.full_name || 'Guest Visitor'} viewed product "${product.name}" (${formatUgx(product.price_ugx)})`,
+      customer,
+    });
     setSearchFocused(false);
     setRecentIds((prev) => [product.id, ...prev.filter((id) => id !== product.id)].slice(0, 8));
   }

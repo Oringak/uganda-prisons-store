@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
+  Bell,
   CheckCircle2,
   Cloud,
   Download,
@@ -39,6 +41,7 @@ import SecurityCenter from './SecurityCenter.jsx';
 import CustomerCareDesk from './CustomerCareDesk.jsx';
 import RoleManagement from './RoleManagement.jsx';
 import AdminChatroom from './AdminChatroom.jsx';
+import LiveActivityMonitor from './LiveActivityMonitor.jsx';
 import { convertImageToHd } from '../utils/hdImage';
 import {
   adminFetch,
@@ -71,6 +74,7 @@ const TAB_GROUPS = [
   {
     title: 'FINANCE, CARE & TEAM CHAT',
     items: [
+      { id: 'activity', label: 'Live User Activity', icon: Activity, roles: ['super_admin', 'system_admin', 'media_admin', 'financial_admin', 'security_admin', 'customer_care_admin'] },
       { id: 'finance', label: 'Financial Management', icon: Wallet, roles: ['super_admin', 'system_admin', 'financial_admin'] },
       { id: 'support', label: 'Customer Care Desk', icon: Headphones, roles: ['super_admin', 'system_admin', 'customer_care_admin'] },
       { id: 'chat', label: 'Admin Chatroom (E2EE)', icon: MessageSquare, roles: ['super_admin', 'system_admin', 'media_admin', 'financial_admin', 'security_admin', 'customer_care_admin'] },
@@ -114,6 +118,8 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
   const [tab, setTab] = useState('overview');
   const [desktopPrompt, setDesktopPrompt] = useState(null);
   const [editingTx, setEditingTx] = useState(null);
+  const [unreadActivity, setUnreadActivity] = useState(0);
+  const [lastSeenActivityId, setLastSeenActivityId] = useState(0);
   const [dashboard, setDashboard] = useState(null);
   const [orders, setOrders] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -228,6 +234,36 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
   }, []);
+
+  useEffect(() => {
+    if (!admin) return;
+    let active = true;
+    async function pollLiveActivityBell() {
+      try {
+        const res = await adminFetch('/api/admin/activity/feed?limit=25');
+        if (!active) return;
+        const cnt = Number(res.stats?.unreadCount || 0);
+        setUnreadActivity(cnt);
+        const latestId = Number(res.stats?.latestId || 0);
+        if (latestId > 0) {
+          setLastSeenActivityId((prev) => {
+            if (prev > 0 && latestId > prev && res.stats?.latestSummary) {
+              onToast(`Live Activity: ${res.stats.latestSummary.slice(0, 110)}`);
+            }
+            return latestId;
+          });
+        }
+      } catch {
+        // silent poll
+      }
+    }
+    pollLiveActivityBell();
+    const timer = setInterval(pollLiveActivityBell, 6000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [admin]);
 
   useEffect(() => {
     if (!admin) return;
@@ -821,6 +857,29 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
         </form>
 
         <div className="sc-header-right">
+          <button
+            className="btn btn-outline btn-sm"
+            onClick={() => setTab('activity')}
+            title="Live User & Customer Activity Feed"
+            style={{ position: 'relative' }}
+          >
+            <Bell size={14} /> Activity
+            {unreadActivity > 0 && (
+              <span
+                style={{
+                  background: '#dc2626',
+                  color: '#fff',
+                  borderRadius: 999,
+                  fontSize: '0.68rem',
+                  fontWeight: 800,
+                  padding: '1px 6px',
+                  marginLeft: 3,
+                }}
+              >
+                {unreadActivity}
+              </span>
+            )}
+          </button>
           <button className="btn btn-outline btn-sm" onClick={handleInstallDesktopApp} title="Install Admin Center as a Desktop App">
             <Monitor size={14} /> Desktop App
           </button>
@@ -870,7 +929,9 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                   {visibleItems.map((t) => {
                     const Icon = t.icon;
                     const showBadge =
-                      t.id === 'orders' && Number(dashboard?.stats?.pendingVerification || 0) > 0;
+                      (t.id === 'orders' && Number(dashboard?.stats?.pendingVerification || 0) > 0) ||
+                      (t.id === 'activity' && unreadActivity > 0);
+                    const badgeCount = t.id === 'activity' ? unreadActivity : dashboard?.stats?.pendingVerification;
                     return (
                       <button
                         key={t.id}
@@ -880,7 +941,7 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                         <Icon size={16} />
                         <span style={{ flex: 1 }}>{t.label}</span>
                         {showBadge && (
-                          <span className="sc-pending-pill">{dashboard.stats.pendingVerification}</span>
+                          <span className="sc-pending-pill">{badgeCount}</span>
                         )}
                       </button>
                     );
@@ -2143,6 +2204,14 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
               </table>
             </div>
           </div>
+        )}
+
+        {/* ==================== TAB: REAL-TIME LIVE USER ACTIVITY ==================== */}
+        {tab === 'activity' && (
+          <LiveActivityMonitor
+            onUnreadChange={(cnt) => setUnreadActivity(cnt)}
+            onToast={onToast}
+          />
         )}
 
         {/* ==================== TAB: CUSTOMER CARE DESK ==================== */}

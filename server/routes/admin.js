@@ -19,6 +19,7 @@ const {
   getClientIp,
 } = require('../middleware/auth');
 const { logSecurityEvent, scanUploadedFile } = require('../middleware/securityShield');
+const { logActivity } = require('../services/activityLogger');
 const { uploadMediaFile, getStorageStatus } = require('../services/storage');
 const {
   getYoolaConfig,
@@ -93,6 +94,17 @@ router.post('/login', async (req, res) => {
     await run('UPDATE admins SET last_login_at = ? WHERE id = ?', [new Date().toISOString(), admin.id]).catch(() => {});
     const sid = await createTrackedSession({ userType: 'admin', user: admin, req });
     const token = signAdminToken(admin, sid);
+    await logActivity({
+      req,
+      actorType: 'admin',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorContact: admin.email,
+      actorRole: admin.role || 'super_admin',
+      category: 'admin',
+      actionType: 'ADMIN_LOGIN',
+      summary: `${admin.name} (${admin.role || 'super_admin'}) logged into the Admin Center.`,
+    });
     res.json({
       token,
       admin: {
@@ -108,8 +120,24 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// Protect all routes below
+// Protect all routes below & automatically audit every admin write action
 router.use(requireAdmin);
+router.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !req.path.startsWith('/activity') && !req.path.startsWith('/chat/calls/')) {
+    logActivity({
+      req,
+      actorType: 'admin',
+      actorId: req.admin.id,
+      actorName: req.admin.name,
+      actorContact: req.admin.email,
+      actorRole: req.admin.role,
+      category: 'admin',
+      actionType: `ADMIN_${req.method}`,
+      summary: `${req.admin.name} (${req.admin.role}) performed ${req.method} /api/admin${req.path}`,
+    }).catch(() => {});
+  }
+  next();
+});
 
 router.get('/me', async (req, res) => {
   res.json({ admin: req.admin });
