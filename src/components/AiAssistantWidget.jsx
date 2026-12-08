@@ -19,7 +19,7 @@ export default function AiAssistantWidget({ storeInfo, customer, onSelectProduct
 
   const support = storeInfo?.support || {};
   const aiEnabled = support.aiEnabled !== false;
-  const whatsappRaw = String(support.whatsappNumber || support.phone || '256394915409').replace(/[^\d]/g, '');
+  const whatsappRaw = String(support.whatsappNumber || '256394715409').replace(/[^\d]/g, '');
   const whatsappText = encodeURIComponent(
     support.whatsappMessage || 'Hello Uganda Prisons Service Customer Care, I need assistance with UPS Market.'
   );

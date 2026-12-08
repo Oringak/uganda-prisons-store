@@ -598,7 +598,7 @@ async function seedInitialData() {
     relworx_account_no: process.env.RELWORX_ACCOUNT_NO || '',
     relworx_webhook_secret: process.env.RELWORX_WEBHOOK_SECRET || '',
     admin_alert_phone: process.env.ADMIN_ALERT_PHONE || '+256783099384',
-    whatsapp_care_number: process.env.WHATSAPP_CARE_NUMBER || '+256394915409',
+    whatsapp_care_number: process.env.WHATSAPP_CARE_NUMBER || '+256394715409',
     whatsapp_care_message: 'Hello Uganda Prisons Service Customer Care, I need assistance with UPS Market.',
     toll_free_number: process.env.TOLL_FREE_NUMBER || '0800100200',
     ai_assistant_enabled: 'true',
@@ -1047,6 +1047,11 @@ async function syncUpsRealMedia() {
 
 async function syncRealFurnitureCatalog() {
   const now = new Date().toISOString();
+
+  // Update existing UPS WhatsApp care number if still on previous default
+  await run(
+    `UPDATE settings SET value = '+256394715409' WHERE \`key\` = 'whatsapp_care_number' AND value = '+256394915409'`
+  ).catch(() => {});
 
   // 1. Remove ONLY the old AI-generated wooden-bed & wooden-dining-set products & adverts (leave all Leather, Seeds & other items untouched!)
   await run(

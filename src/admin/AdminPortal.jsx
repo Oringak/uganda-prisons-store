@@ -2394,7 +2394,7 @@ export default function AdminPortal({ onNavigateStore, onToast }) {
                   <label className="form-label">WhatsApp Customer Care Number</label>
                   <input
                     className="input"
-                    placeholder="+256394915409"
+                    placeholder="+256394715409"
                     value={cfgForm.whatsapp_care_number || ''}
                     onChange={(e) => setCfgForm({ ...cfgForm, whatsapp_care_number: e.target.value })}
                   />

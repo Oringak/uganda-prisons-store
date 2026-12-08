@@ -12,7 +12,7 @@ function formatUgx(n) {
 
 function buildSmartReply({ question, products, settings }) {
   const q = String(question || '').toLowerCase().trim();
-  const whatsapp = settings.whatsapp_care_number || settings.support_phone || '+256394915409';
+  const whatsapp = settings.whatsapp_care_number || '+256394715409';
   const tollFree = settings.toll_free_number || '0800100200';
   const bulkQty = Number(settings.bulk_min_qty || 5);
   const bulkUgx = Number(settings.bulk_min_ugx || 1000000);
@@ -144,7 +144,7 @@ publicAiRouter.post('/chat', optionalCustomer, async (req, res) => {
       reply,
       products: matchedProducts,
       care: {
-        whatsapp: settings.whatsapp_care_number || settings.support_phone || '+256394915409',
+        whatsapp: settings.whatsapp_care_number || '+256394715409',
         tollFree: settings.toll_free_number || '0800100200',
       },
     });

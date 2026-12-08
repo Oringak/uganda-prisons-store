@@ -79,7 +79,7 @@ router.get('/store-info', async (req, res) => {
       support: {
         phone: s.support_phone || '+256 394 915 409',
         email: s.support_email || 'sales@prisons.go.ug',
-        whatsappNumber: s.whatsapp_care_number || s.support_phone || '+256394915409',
+        whatsappNumber: s.whatsapp_care_number || '+256394715409',
         whatsappMessage:
           s.whatsapp_care_message || 'Hello Uganda Prisons Service Customer Care, I need assistance with UPS Market.',
         tollFreeNumber: s.toll_free_number || '0800100200',

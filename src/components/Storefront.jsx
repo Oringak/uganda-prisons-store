@@ -702,7 +702,7 @@ export default function Storefront({ onToast }) {
                     Toll-Free Call: {storeInfo?.support?.tollFreeNumber || '0800 100 200'}
                   </a>
                   <a
-                    href={`https://wa.me/${String(storeInfo?.support?.whatsappNumber || '256394915409').replace(/[^\d]/g, '')}?text=${encodeURIComponent(storeInfo?.support?.whatsappMessage || 'Hello UPS Customer Care')}`}
+                    href={`https://wa.me/${String(storeInfo?.support?.whatsappNumber || '256394715409').replace(/[^\d]/g, '')}?text=${encodeURIComponent(storeInfo?.support?.whatsappMessage || 'Hello UPS Customer Care')}`}
                     target="_blank"
                     rel="noreferrer"
                     className="jm-help-cta"
@@ -1437,7 +1437,7 @@ export default function Storefront({ onToast }) {
             <div style={{ fontSize: '0.84rem', color: '#e5e7eb' }}>
               <strong>NEED HELP ORDERING IN BULK?</strong> Contact UPS Sales Desk on WhatsApp or Phone for instant quotations and nationwide delivery scheduling.
             </div>
-            <a href="https://wa.me/256394915409" target="_blank" rel="noreferrer" className="btn btn-gold btn-sm">
+            <a href={`https://wa.me/${String(storeInfo?.support?.whatsappNumber || '256394715409').replace(/[^\d]/g, '')}`} target="_blank" rel="noreferrer" className="btn btn-gold btn-sm">
               <MessageCircle size={15} /> WhatsApp Sales Desk
             </a>
           </div>
@@ -1451,7 +1451,7 @@ export default function Storefront({ onToast }) {
               <li><button onClick={() => setUnitsModalOpen(true)}>26 Uganda Prisons Pickup Units</button></li>
               <li><a href="/downloads/UPS-Market-Official-App.apk" download="UPS-Market-Official-App.apk">Download Android Mobile App (.APK)</a></li>
               <li><a href="tel:+256394915409">Call to Order: +256 394 915 409</a></li>
-              <li><a href="https://wa.me/256394915409" target="_blank" rel="noreferrer">WhatsApp Support Desk</a></li>
+              <li><a href={`https://wa.me/${String(storeInfo?.support?.whatsappNumber || '256394715409').replace(/[^\d]/g, '')}`} target="_blank" rel="noreferrer">WhatsApp Support Desk (+256 394 715 409)</a></li>
             </ul>
           </div>
           <div>
